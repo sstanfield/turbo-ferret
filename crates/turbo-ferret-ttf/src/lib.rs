@@ -22,7 +22,8 @@
 //! - TrueType outlines (`glyf`): simple and composite glyphs. Fonts with PostScript
 //!   outlines (`.otf` with a `CFF ` table) are refused.
 //! - Character maps of formats 4 and 12 (and 0 and 6) in a Unicode encoding.
-//! - The first font of a `.ttc` collection.
+//! - Any font of a `.ttc` collection ([`Font::collection_len`],
+//!   [`Font::parse_index`]). [`TtfBackend`] opens the first.
 //! - No hinting, no kerning, no shaping, no variable-font axes, no color glyphs.
 //!   Turbo Badger's TrueType backends did not kern or shape either, and its
 //!   stb_truetype backend did not hint.

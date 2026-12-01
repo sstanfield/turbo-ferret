@@ -121,24 +121,69 @@ fn u32_at(d: &[u8], o: usize) -> Option<u32> {
     Some(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
 }
 
+const TAG_TTCF: u32 = u32::from_be_bytes(*b"ttcf");
+const TAG_TRUE: u32 = u32::from_be_bytes(*b"true");
+const TAG_OTTO: u32 = u32::from_be_bytes(*b"OTTO");
+const TAG_SFNT_1: u32 = 0x0001_0000;
+
+/// True for the tags a single font's table directory starts with: 0x00010000 and
+/// `true` (TrueType outlines), `OTTO` (CFF outlines).
+fn is_sfnt_tag(tag: u32) -> bool {
+    tag == TAG_SFNT_1 || tag == TAG_TRUE || tag == TAG_OTTO
+}
+
+/// The number of fonts in a `ttcf` collection header, if the header is sound: a
+/// known version (1 or 2) and the offset table inside the file.
+fn ttc_len(d: &[u8]) -> Option<usize> {
+    if u32_at(d, 0)? != TAG_TTCF || !matches!(u16_at(d, 4)?, 1 | 2) {
+        return None;
+    }
+    let n = u32_at(d, 8)? as usize;
+    // The offsets must lie inside the file, which also bounds `n` by its size.
+    d.get(12..n.checked_mul(4)?.checked_add(12)?)?;
+    Some(n)
+}
+
+/// Where the table directory of font `index` starts.
+fn font_offset(d: &[u8], index: usize) -> Option<usize> {
+    if u32_at(d, 0)? != TAG_TTCF {
+        return (index == 0).then_some(0);
+    }
+    if index >= ttc_len(d)? {
+        return None;
+    }
+    let base = u32_at(d, 12 + index * 4)? as usize;
+    (base < d.len()).then_some(base)
+}
+
 impl Font {
-    /// Parse a `.ttf` file (or the first font of a `.ttc` collection). `None` if it
-    /// is not a TrueType font with `glyf` outlines or a required table is missing or
-    /// malformed.
+    /// How many fonts `data` holds: the number in a `.ttc` collection, 1 for a single
+    /// font (`.ttf`, `.otf`), 0 if it is neither. The fonts themselves are not checked:
+    /// [`parse_index`](Self::parse_index) may still refuse one.
+    pub fn collection_len(data: &[u8]) -> usize {
+        match u32_at(data, 0) {
+            Some(TAG_TTCF) => ttc_len(data).unwrap_or(0),
+            Some(tag) if is_sfnt_tag(tag) => 1,
+            _ => 0,
+        }
+    }
+
+    /// Parse a `.ttf` file, or the first font of a `.ttc` collection. The same as
+    /// [`parse_index(data, 0)`](Self::parse_index).
     pub fn parse(data: Vec<u8>) -> Option<Font> {
+        Font::parse_index(data, 0)
+    }
+
+    /// Parse font `index` of a `.ttc` collection (index 0 for a single font). `None`
+    /// if there is no such font, it is not a TrueType font with `glyf` outlines, or a
+    /// required table is missing or malformed. The whole file is kept: table offsets
+    /// in a collection are from the start of the file.
+    pub fn parse_index(data: Vec<u8>, index: usize) -> Option<Font> {
         let d = &data[..];
-        let mut base = 0usize;
-        let mut tag = u32_at(d, 0)?;
-        if tag == u32::from_be_bytes(*b"ttcf") {
-            // A collection: use its first font.
-            base = u32_at(d, 12)? as usize;
-            tag = u32_at(d, base)?;
-        }
-        if base >= d.len() {
-            return None;
-        }
+        let base = font_offset(d, index)?;
+        let tag = u32_at(d, base)?;
         // 0x00010000 and 'true' are TrueType outlines. 'OTTO' has CFF outlines.
-        if tag != 0x0001_0000 && tag != u32::from_be_bytes(*b"true") {
+        if tag != TAG_SFNT_1 && tag != TAG_TRUE {
             return None;
         }
         let num_tables = u16_at(d, base + 4)? as usize;

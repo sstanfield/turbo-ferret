@@ -14,7 +14,8 @@ ui.create_font_face(FontDesc::new(tbid!("DejaVu"), 14));
 ```
 
 Supported: TrueType outlines (`glyf`, simple and composite glyphs), Unicode
-character maps of formats 4 and 12, the first font of a `.ttc`.
+character maps of formats 4 and 12, any font of a `.ttc` collection
+(`Font::parse_index`; the backend opens the first).
 
 Not supported: PostScript outlines (`.otf` with `CFF `), hinting, kerning, shaping,
 variable-font axes, color glyphs. Turbo Badger's TrueType backends did not kern or
