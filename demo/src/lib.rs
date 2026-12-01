@@ -272,6 +272,9 @@ fn list_of_layout(ui: &Ui, layout: WidgetId) -> Option<WidgetId> {
 /// TabContainerWindow, ConnectionWindow, AnimationsWindow, AdvancedListWindow and
 /// AdvancedItemWidget
 struct DemoListener {
+    /// Set by "test context lost": the host destroys the UI's bitmaps before it paints
+    /// next (`Demo::before_paint`), since only it has the renderer.
+    drop_bitmaps: Rc<Cell<bool>>,
     tab_axis: Axis,
     /// The axis the layout test window's "Toggle axis" sets next.
     layout_axis: Axis,
@@ -414,7 +417,7 @@ impl UiListener for DemoListener {
             };
             message(ui, target, TbId::NONE, "GFX load performance", &text);
         } else if id == tbid!("test context lost") {
-            ui.renderer_lost();
+            self.drop_bitmaps.set(true);
             let text = "Dropped every bitmap as after a lost context.\n\nDoes everything look fine?";
             message(ui, target, TbId::NONE, "Context lost & restore", text);
         } else if id == tbid!("msg") {
@@ -683,6 +686,8 @@ pub struct Demo {
     frame_counter: WidgetId,
     /// The mouse button went down as a finger (see `finger_down`).
     touching: bool,
+    /// The UI's bitmaps are to be destroyed before the next paint.
+    drop_bitmaps: Rc<Cell<bool>>,
 }
 
 impl Demo {
@@ -717,7 +722,13 @@ impl Demo {
         let frame_counter = ui.add(root, FrameCounter::default());
         ui.set_ignore_input(frame_counter, true);
         let sources = Sources::new();
-        ui.add_listener(Box::new(DemoListener { tab_axis: Axis::X, layout_axis: Axis::Y, sources: sources.clone() }));
+        let drop_bitmaps = Rc::new(Cell::new(false));
+        ui.add_listener(Box::new(DemoListener {
+            drop_bitmaps: drop_bitmaps.clone(),
+            tab_axis: Axis::X,
+            layout_axis: Axis::Y,
+            sources: sources.clone(),
+        }));
         ui.create_bound_value(tbid!("continous-repaint"), ValueKind::Int);
         let main = open_main_window(&mut ui);
         // TB's demo starts with these windows open too.
@@ -728,10 +739,19 @@ impl Demo {
         if let Some(m) = main {
             ui.activate_window(m);
         }
-        Demo { ui, main, sources, frame_counter, touching: false }
+        Demo { ui, main, sources, frame_counter, touching: false, drop_bitmaps }
     }
 
     /// One frame of host work: time, update, and whether to repaint.
+    /// Call before painting, outside a render pass: does what was asked of the
+    /// renderer since (the "test context lost" button destroys every bitmap, which
+    /// the next paint creates again).
+    pub fn before_paint(&mut self, r: &mut dyn Renderer) {
+        if self.drop_bitmaps.replace(false) {
+            self.ui.destroy_bitmaps(r);
+        }
+    }
+
     pub fn frame(&mut self, now_ms: u64) -> bool {
         self.ui.set_time(now_ms);
         self.ui.update();

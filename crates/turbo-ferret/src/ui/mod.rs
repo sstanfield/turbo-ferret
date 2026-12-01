@@ -632,6 +632,17 @@ impl Ui {
         self.invoke_font_changed(id);
     }
 
+    /// Tell every widget below `id` (and `id`) that its font changed, also those with
+    /// a font of their own: what a font draws changed (a fallback was added).
+    pub(crate) fn invoke_font_changed_all(&mut self, id: WidgetId) {
+        let mut all = Vec::new();
+        self.tree.collect_subtree(id, &mut all);
+        for w in all {
+            call_hook(self, w, |b, cx| b.on_font_changed(cx));
+            self.invalidate_layout(w);
+        }
+    }
+
     /// TB: InvokeFontChanged
     pub(crate) fn invoke_font_changed(&mut self, id: WidgetId) {
         call_hook(self, id, |w, cx| w.on_font_changed(cx));

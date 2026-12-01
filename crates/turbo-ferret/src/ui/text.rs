@@ -50,7 +50,7 @@ impl Ui {
         let added = self.fonts.add_fallback(font, fallback, &mut cx);
         if added {
             let root = self.root();
-            self.invoke_font_changed(root);
+            self.invoke_font_changed_all(root);
         }
         added
     }

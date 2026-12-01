@@ -1,4 +1,4 @@
-//! `turbo-ferret-fontgen`: rasterize a TrueType font into a Turbo Ferret bitmap font.
+//! `turbo-ferret-fontgen`: rasterize a TrueType or OpenType font into a Turbo Ferret bitmap font.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

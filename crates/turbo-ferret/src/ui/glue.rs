@@ -129,8 +129,23 @@ impl Ui {
         r
     }
 
-    /// The renderer lost its context: forget every bitmap; the next paint recreates
-    /// them. TB: TBRendererListener::OnContextLost/Restored
+    /// Destroy every bitmap the UI made with `r` (skin, glyph and image pages); the
+    /// next paint creates them again. For a renderer that is still alive (switching
+    /// renderers, shutting down, freeing memory); after a real context loss, whose
+    /// bitmaps are gone already, use [`renderer_lost`](Self::renderer_lost).
+    /// TB: TBRendererListener::OnContextLost (TBSkin and the glyph cache delete their
+    /// bitmaps)
+    pub fn destroy_bitmaps(&mut self, r: &mut dyn crate::render::Renderer) {
+        self.skin.atlas.destroy_bitmaps(r);
+        self.fonts.destroy_bitmaps(r);
+        self.images.destroy_bitmaps(r);
+        self.repaint = true;
+    }
+
+    /// The renderer lost its context: forget every bitmap without destroying it (they
+    /// are gone with the context); the next paint recreates them. On a renderer that
+    /// is still alive this leaks them: use [`destroy_bitmaps`](Self::destroy_bitmaps).
+    /// TB: TBRendererListener::OnContextLost/Restored
     pub fn renderer_lost(&mut self) {
         self.skin.atlas.renderer_lost();
         self.fonts.renderer_lost();

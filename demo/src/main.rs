@@ -53,6 +53,7 @@ impl EventHandler for Stage {
     fn draw(&mut self) {
         // miniquad redraws every frame; the UI's repaint flag only matters for hosts
         // that sleep until `next_wake_time`.
+        self.demo.before_paint(&mut self.renderer);
         self.renderer.context_mut().begin_default_pass(PassAction::clear_color(0.0, 0.0, 0.0, 1.0));
         self.demo.ui.paint(&mut self.renderer);
         let ctx = self.renderer.context_mut();

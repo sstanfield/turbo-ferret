@@ -665,7 +665,14 @@ impl Widget for EditField {
     /// TB: TBEditField::OnFontChanged
     fn on_font_changed(&mut self, cx: &mut Ctx) {
         let font = cx.calculated_font(cx.this());
-        self.with_edit(cx, |e, env| e.set_font(env, font));
+        // Also for the same font: what it draws may have changed (a fallback).
+        self.with_edit(cx, |e, env| {
+            if e.font() == font {
+                e.reformat(env, true);
+            } else {
+                e.set_font(env, font);
+            }
+        });
     }
 
     fn on_skin_changed(&mut self, cx: &mut Ctx) {

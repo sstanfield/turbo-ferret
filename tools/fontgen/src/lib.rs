@@ -1,4 +1,4 @@
-//! Turns a TrueType font into a Turbo Ferret bitmap font: a `.tb.txt` description
+//! Turns a TrueType or OpenType font into a Turbo Ferret bitmap font: a `.tb.txt` description
 //! with a glyph table and one PNG per size (see `turbo_ferret::font::tbbf`).
 //!
 //! An app that ships the result needs neither a TrueType backend nor this crate:
@@ -93,8 +93,11 @@ impl Output {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Error {
-    /// The file is not a TrueType font this tool can read.
+    /// The file is not a font this tool can read (TrueType or OpenType outlines).
     NotAFont,
+    /// The font draws this character as a color glyph (an emoji font), which the
+    /// bitmap fonts this tool writes (coverage, or one baked style) cannot hold.
+    ColorGlyph(char),
     /// No size or no character was asked for, or the font has none of the characters.
     NothingToDo,
     /// A size's glyphs do not fit in the largest bitmap (4096 pixels wide and high).
@@ -109,7 +112,14 @@ pub enum Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Error::NotAFont => write!(f, "not a TrueType font (fonts with PostScript outlines are not supported)"),
+            Error::NotAFont => write!(f, "not a font this tool can read (TrueType or OpenType outlines)"),
+            Error::ColorGlyph(c) => {
+                write!(
+                    f,
+                    "U+{:04X} is a color glyph (an emoji font?): bitmap fonts made by this tool hold coverage only",
+                    *c as u32
+                )
+            }
             Error::NothingToDo => write!(f, "no sizes, or none of the characters are in the font"),
             Error::TooLarge(size) => write!(f, "the glyphs of size {size} do not fit in a 4096 x 4096 bitmap"),
             Error::GlyphTooLarge(size, c) => {
@@ -174,6 +184,9 @@ pub fn generate(ttf: &[u8], opts: &Options) -> Result<Output, Error> {
             let m = face.glyph_metrics(c).unwrap_or_default();
             let mut img = GlyphImage::new();
             let data = if face.rasterize(c, &mut img) { img.data } else { Vec::new() };
+            if img.format != turbo_ferret::font::GlyphFormat::Alpha {
+                return Err(Error::ColorGlyph(c));
+            }
             // A glyph with an outline but no image was too large to rasterize; one
             // larger than a glyph cache page would never be drawn.
             let page = turbo_ferret::font::GLYPH_PAGE_SIZE;

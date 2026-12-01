@@ -205,6 +205,9 @@ pub fn generate_strip(ttf: &[u8], opts: &crate::Options, style: &StripStyle) -> 
             let m = face.glyph_metrics(c).unwrap_or_default();
             let mut img = GlyphImage::new();
             let data = if face.rasterize(c, &mut img) { img.data } else { Vec::new() };
+            if img.format != turbo_ferret::font::GlyphFormat::Alpha {
+                return Err(Error::ColorGlyph(c));
+            }
             glyphs.push((m, data));
         }
         // Ink that reaches left of the pen or right of the advance needs room in

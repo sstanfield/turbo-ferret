@@ -316,6 +316,18 @@ impl FontManager {
             self.create_one_face(FontDesc::new(fallback, size), cx);
         }
         self.forget_glyphs_of(font);
+        // Background fonts of the font (a shadow, a glow) draw the same characters,
+        // so they get the fallback too (else they draw stand-ins behind its glyphs).
+        let backgrounds: Vec<TbId> = self
+            .faces
+            .iter()
+            .filter(|(d, _)| d.id == font)
+            .filter_map(|(_, f)| f.background.map(|b| b.desc.id))
+            .filter(|&b| b != font)
+            .collect();
+        for b in backgrounds {
+            self.add_fallback(b, fallback, cx);
+        }
         true
     }
 
@@ -472,11 +484,28 @@ impl FontManager {
     /// Draw `background` behind every string drawn with the face for `desc` (or stop
     /// with `None`). False if there is no face for exactly `desc`.
     /// TB: TBFontFace::SetBackgroundFont
+    ///
+    /// The background font is given the fallback fonts of `desc`'s font that it
+    /// lacks (faces of them that do not exist at its size are skipped when drawing).
     pub fn set_background_font(&mut self, desc: FontDesc, background: Option<BackgroundFont>) -> bool {
         let face = if desc == BOX_FONT { Some(&mut self.boxes) } else { self.faces.get_mut(&desc) };
         match face {
             Some(face) => {
                 face.background = background;
+                if let Some(bg) = background.filter(|b| b.desc.id != desc.id && b.desc.id.is_some()) {
+                    let wanted: Vec<TbId> = self.fallbacks(desc.id).to_vec();
+                    let list = self.fallbacks.entry(bg.desc.id).or_default();
+                    let mut changed = false;
+                    for f in wanted {
+                        if f != bg.desc.id && !list.contains(&f) {
+                            list.push(f);
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        self.forget_glyphs_of(bg.desc.id);
+                    }
+                }
                 true
             }
             None => false,

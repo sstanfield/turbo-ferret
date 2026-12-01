@@ -193,6 +193,14 @@ After the font work the whole code base was reviewed again by seven independent 
     - `TtfFace::has_glyph` is false for a glyph of a font without outlines that has nothing to draw (a bitmap font without the `png` feature), so fallback goes on to the next font.
     - Palette colors are read with one bounds-checked read (an addition before the check could overflow on 32-bit targets); doc fixes.
 
+67. **Fonts and rendering:**
+    - `Ui::add_font_fallback` tells every widget, also those with a font of their own (`invoke_font_changed` skips those, as TB's did, which is right for `set_font` but not here), and an edit field reformats on `on_font_changed` even when its font is the same.
+    - A background font (shadow, glow) gets the fallbacks of the font it is behind: `add_fallback` adds them to the backgrounds of the font's faces, `set_background_font` copies the font's list. It drew stand-ins behind fallback glyphs, shifting the rest.
+    - **`Ui::destroy_bitmaps(renderer)`** destroys every bitmap of the UI (skin atlas, glyph cache, images) on a live renderer; `renderer_lost` is for real context loss only (it forgets them). The demo's "test context lost" leaked every page on each press; it now asks the host to destroy them (`Demo::before_paint`).
+    - The soft renderer's counters wrap, and its texel mapping works in 128 bits (quads near the i32 limits overflowed in debug builds).
+    - `turbo-ferret-fontgen` refuses fonts whose glyphs come out in color (`Error::ColorGlyph`; it wrote RGBA rows as coverage), reads OpenType (CFF) fonts, and says so.
+    - **Deviation (recorded now, made at M3):** the glyph cache never drops single glyphs while drawing. Between frames, if it holds more than its page limit (2), it is cleared and the next frame renders what it uses again; if one frame needs more, the limit is raised to fit (TB dropped the least recently used glyphs of its one page while drawing). See `font/cache.rs`.
+
 ### Review (2026-11-17)
 
 After M8 the whole code base was reviewed by six independent readers, one per area (core tree and dispatch; resources, layout and skin; rendering and backends; widgets; text editing; the M8 code), each asked to confirm its findings with failing tests. They reported 65 findings; all but the ones listed below are fixed, and their tests are in the suite (`tests/review_*.rs` in the core, `tests/review.rs` in the TrueType crate and the font tool, `tests/input_quirks.rs` in the miniquad crate), including a re-entrancy fuzzer for the core and a randomized test of `StyleEdit` against a plain `String`. Nothing was found in the renderer, painter, atlas, glyph cache or software renderer.

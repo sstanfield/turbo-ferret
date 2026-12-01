@@ -202,6 +202,9 @@ tool disagree.
 - **Generic functions that recurse into `call_hook`.** `call_hook` is generic
   over its closure; calling it from inside itself with a new closure does not
   compile. Post-hook work lives in the non-generic `after_hook`.
+- **`renderer_lost` on a live renderer leaks.** It forgets bitmap ids (their
+  context is gone). To free them on a renderer that still works, call
+  `ui.destroy_bitmaps(&mut renderer)`, outside a render pass.
 - **Measuring through the face.** `fonts.face(desc).string_width(..)` measures
   with that face alone; text in widgets is measured with
   `FontManager::string_width` (via `ui.text_width`, `PaintCtx::text_width`), which

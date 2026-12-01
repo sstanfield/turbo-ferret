@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 use turbo_ferret::geom::{Color, Rect, Size};
 use turbo_ferret::render::{BitmapId, Quad, Renderer};
 
-/// Counters for tests. Reset with [`SoftRenderer::reset_stats`].
+/// Counters for tests (they wrap around). Reset with [`SoftRenderer::reset_stats`].
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
     pub frames: u32,
@@ -129,7 +129,7 @@ impl SoftRenderer {
 
 impl Renderer for SoftRenderer {
     fn begin_frame(&mut self, _viewport: Size) {
-        self.stats.frames += 1;
+        self.stats.frames = self.stats.frames.wrapping_add(1);
     }
 
     fn create_bitmap(&mut self, size: Size, rgba: &[u8]) -> Option<BitmapId> {
@@ -147,7 +147,7 @@ impl Renderer for SoftRenderer {
         };
         let id = u32::try_from(slot).ok()?;
         self.bitmaps[slot] = Some(bitmap);
-        self.stats.bitmaps_created += 1;
+        self.stats.bitmaps_created = self.stats.bitmaps_created.wrapping_add(1);
         Some(BitmapId(id))
     }
 
@@ -156,7 +156,7 @@ impl Renderer for SoftRenderer {
             let n = b.pixels.len();
             if rgba.len() >= n {
                 b.pixels.copy_from_slice(&rgba[..n]);
-                self.stats.bitmaps_updated += 1;
+                self.stats.bitmaps_updated = self.stats.bitmaps_updated.wrapping_add(1);
             }
         }
     }
@@ -164,13 +164,13 @@ impl Renderer for SoftRenderer {
     fn destroy_bitmap(&mut self, bitmap: BitmapId) {
         if let Some(slot @ Some(_)) = self.bitmaps.get_mut(bitmap.0 as usize) {
             *slot = None;
-            self.stats.bitmaps_destroyed += 1;
+            self.stats.bitmaps_destroyed = self.stats.bitmaps_destroyed.wrapping_add(1);
         }
     }
 
     fn draw(&mut self, bitmap: Option<BitmapId>, clip: Rect, quads: &[Quad]) {
-        self.stats.draw_calls += 1;
-        self.stats.quads += quads.len() as u32;
+        self.stats.draw_calls = self.stats.draw_calls.wrapping_add(1);
+        self.stats.quads = self.stats.quads.wrapping_add(quads.len() as u32);
         let SoftRenderer { size, pixels, bitmaps, cols, .. } = self;
         let clip = clip.clip(&Rect::from_size(*size));
         if clip.is_empty() {
@@ -242,9 +242,10 @@ fn buf_len(size: Size) -> usize {
 /// documented on [`Quad::src`]: `floor(src_x + (i + 0.5) * src_w / dst_w)`, clamped
 /// to the bitmap (like clamp-to-edge). A negative `src_w` mirrors.
 fn texel(i: i32, src_x: i32, src_w: i32, dst_w: i32, size: i32) -> usize {
-    let num = 2 * src_x as i64 * dst_w as i64 + (2 * i as i64 + 1) * src_w as i64;
-    let t = num.div_euclid(2 * dst_w as i64);
-    t.clamp(0, size as i64 - 1) as usize
+    // In 128 bits: near the i32 limits the products do not fit in 64.
+    let num = 2 * src_x as i128 * dst_w as i128 + (2 * i as i128 + 1) * src_w as i128;
+    let t = num.div_euclid(2 * dst_w as i128);
+    t.clamp(0, size as i128 - 1) as usize
 }
 
 /// `round(a * b / 255)` for `a, b` in `0..=255`.
