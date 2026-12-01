@@ -30,6 +30,9 @@
 //! - Color glyphs: bitmaps in `sbix` and `CBDT`/`CBLC` (PNG, with the `png`
 //!   feature, on by default) and layers in `COLR` version 0 with `CPAL`
 //!   ([`Font::color_glyph`]). The backend draws them in place of the outline.
+//! - What the font says about itself: [`Font::os2`] (weight, style bits,
+//!   typographic metrics), [`Font::post`] (underline, fixed pitch),
+//!   [`Font::name`], [`Font::family_name`] and [`Font::subfamily_name`].
 //! - No hinting, no kerning, no shaping, no variable-font axes, no `COLR` version 1.
 //!   Turbo Badger's TrueType backends did not kern or shape either, and its
 //!   stb_truetype backend did not hint.
@@ -48,6 +51,7 @@ extern crate alloc;
 mod cff;
 mod color;
 mod font;
+mod info;
 mod raster;
 
 use alloc::boxed::Box;
@@ -64,6 +68,7 @@ use turbo_ferret::math::{ceil, floor, round_i32};
 pub use color::{ColorGlyph, PngGlyph};
 use font::BoundsSink;
 pub use font::{Bounds, Font, OutlineSink};
+pub use info::{Os2, Post, name_id};
 use raster::PixelSink;
 pub use raster::Raster;
 

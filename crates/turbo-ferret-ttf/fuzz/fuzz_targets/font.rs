@@ -33,11 +33,17 @@ fuzz_target!(|data: &[u8]| {
     assert!(n <= data.len() / 4);
     for index in 0..n.min(3) {
         let Some(font) = Font::parse_index(data.to_vec(), index) else { continue };
+        let _ = (font.os2(), font.post(), font.mac_style(), font.family_name(), font.subfamily_name());
         for g in 0..font.num_glyphs().min(32) {
             font.outline(g, &mut Count(0, true));
             font.outline(g, &mut Count(0, false));
             let _ = font.glyph_bounds(g);
             let _ = font.advance_width(g);
+            for ppem in [1, 40] {
+                if let Some(c) = font.color_glyph(g, ppem) {
+                    assert_eq!(c.rgba.len(), c.width as usize * c.height as usize * 4);
+                }
+            }
         }
         let font = Rc::new(font);
         for size in [9u16, 40] {

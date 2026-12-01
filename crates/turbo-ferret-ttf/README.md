@@ -15,7 +15,8 @@ ui.create_font_face(FontDesc::new(tbid!("DejaVu"), 14));
 
 Supported: TrueType outlines (`glyf`, simple and composite glyphs), PostScript
 outlines (`.otf` with a `CFF ` table, CID-keyed fonts included), color glyphs
-(`sbix` and `CBDT` PNG bitmaps, `COLR` version 0 layers), Unicode
+(`sbix` and `CBDT` PNG bitmaps, `COLR` version 0 layers), the `OS/2`, `post`
+and `name` tables (weight, style, family names), Unicode
 character maps of formats 4 and 12, any font of a `.ttc` collection
 (`Font::parse_index`; the backend opens the first).
 

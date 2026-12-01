@@ -16,6 +16,7 @@ use turbo_ferret::math::{abs, ceil, floor, sqrt};
 
 use crate::cff::Cff;
 use crate::color::ColorTables;
+use crate::info::InfoTables;
 
 /// How deep composite glyphs may nest (the specification suggests a limit; fonts
 /// in the wild use 1 or 2).
@@ -130,6 +131,7 @@ pub struct Font {
     hmtx: Table,
     cmap: Option<Cmap>,
     color: ColorTables,
+    info: InfoTables,
 }
 
 // Big-endian reads; `None` past the end.
@@ -258,6 +260,12 @@ impl Font {
             }
             _ => Outlines::None,
         };
+        let info = InfoTables {
+            os2: find(b"OS/2"),
+            post: find(b"post"),
+            name: find(b"name"),
+            mac_style: u16_at(d, head.offset + 44).unwrap_or(0),
+        };
         let color = ColorTables::locate(d, find);
         // A font without outlines is only of use with color bitmaps.
         if matches!(outlines, Outlines::None) && color.sbix.is_none() && color.cb.is_none() {
@@ -280,6 +288,7 @@ impl Font {
             hmtx,
             cmap,
             color,
+            info,
             data,
         })
     }
@@ -431,6 +440,10 @@ impl Font {
 
     pub(crate) fn color_tables(&self) -> &ColorTables {
         &self.color
+    }
+
+    pub(crate) fn info_tables(&self) -> &InfoTables {
+        &self.info
     }
 
     /// The glyph's data in `glyf`, or `None` if it has no outline (a space), the
