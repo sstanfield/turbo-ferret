@@ -27,7 +27,10 @@
 //! - Character maps of formats 4 and 12 (and 0 and 6) in a Unicode encoding.
 //! - Any font of a `.ttc` collection ([`Font::collection_len`],
 //!   [`Font::parse_index`]). [`TtfBackend`] opens the first.
-//! - No hinting, no kerning, no shaping, no variable-font axes, no color glyphs.
+//! - Color glyphs: bitmaps in `sbix` and `CBDT`/`CBLC` (PNG, with the `png`
+//!   feature, on by default) and layers in `COLR` version 0 with `CPAL`
+//!   ([`Font::color_glyph`]). The backend draws them in place of the outline.
+//! - No hinting, no kerning, no shaping, no variable-font axes, no `COLR` version 1.
 //!   Turbo Badger's TrueType backends did not kern or shape either, and its
 //!   stb_truetype backend did not hint.
 //!
@@ -43,6 +46,7 @@
 extern crate alloc;
 
 mod cff;
+mod color;
 mod font;
 mod raster;
 
@@ -57,8 +61,10 @@ use turbo_ferret::font::{FontBackend, FontMetrics, GlyphFormat, GlyphImage, Glyp
 use turbo_ferret::geom::Size;
 use turbo_ferret::math::{ceil, floor, round_i32};
 
+pub use color::{ColorGlyph, PngGlyph};
 use font::BoundsSink;
 pub use font::{Bounds, Font, OutlineSink};
+use raster::PixelSink;
 pub use raster::Raster;
 
 /// The largest glyph bitmap that is rasterized, in pixels per side.
@@ -98,14 +104,21 @@ impl FontBackend for TtfBackend {
     }
 }
 
-/// A font at one pixel size. TB: STBFontRenderer
+/// A font at one pixel size. A glyph with a color image (see
+/// [`Font::color_glyph`]) is drawn from it, scaled to the size, instead of from its
+/// outline; layers meant for the text color are black. TB: STBFontRenderer
 pub struct TtfFace {
     font: Rc<Font>,
+    /// The em size in pixels.
+    size: u16,
     /// Pixels per font unit.
     scale: f32,
     metrics: FontMetrics,
     /// Glyph index and metrics of the characters asked for so far.
     glyphs: BTreeMap<char, (u16, GlyphMetrics)>,
+    /// The color images (premultiplied RGBA8, at the size in the metrics) of the
+    /// characters asked for so far that have one.
+    color: BTreeMap<char, Vec<u8>>,
     raster: Raster,
 }
 
@@ -120,9 +133,11 @@ impl TtfFace {
         let height = round_i32((asc - desc + gap) * scale).max(ascent.saturating_add(descent));
         TtfFace {
             font,
+            size,
             scale,
             metrics: FontMetrics { ascent, descent, height },
             glyphs: BTreeMap::new(),
+            color: BTreeMap::new(),
             raster: Raster::default(),
         }
     }
@@ -148,6 +163,14 @@ impl TtfFace {
             advance: round_i32(f32::from(self.font.advance_width(glyph)) * self.scale),
             ..Default::default()
         };
+        if self.font.has_color_glyphs() {
+            if let Some((rgba, x, y, w, h)) = self.color_image(glyph) {
+                (m.x, m.y, m.w, m.h) = (x, y, w, h);
+                self.color.insert(c, rgba);
+                self.glyphs.insert(c, (glyph, m));
+                return (glyph, m);
+            }
+        }
         // The box of the outline itself. The one in the glyph's header is wrong in
         // some fonts (composites with turned parts), which cut such glyphs.
         let mut bounds = BoundsSink::default();
@@ -173,42 +196,28 @@ impl TtfFace {
     }
 }
 
-/// Scales an outline to pixels and feeds the rasterizer.
-struct PixelSink<'a> {
-    raster: &'a mut Raster,
-    scale: f32,
-    /// The bitmap's top-left corner, in pixels.
-    x0: f32,
-    y0: f32,
-}
-
-impl PixelSink<'_> {
-    fn px(&self, x: f32, y: f32) -> (f32, f32) {
-        (x * self.scale - self.x0, -y * self.scale - self.y0)
-    }
-}
-
-impl OutlineSink for PixelSink<'_> {
-    fn move_to(&mut self, x: f32, y: f32) {
-        let p = self.px(x, y);
-        self.raster.move_to(p.0, p.1);
-    }
-    fn line_to(&mut self, x: f32, y: f32) {
-        let p = self.px(x, y);
-        self.raster.line_to(p.0, p.1);
-    }
-    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
-        let c = self.px(cx, cy);
-        let p = self.px(x, y);
-        self.raster.quad_to(c.0, c.1, p.0, p.1);
-    }
-    fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) -> bool {
-        let (c1, c2, p) = (self.px(c1x, c1y), self.px(c2x, c2y), self.px(x, y));
-        self.raster.cubic_to(c1.0, c1.1, c2.0, c2.1, p.0, p.1);
-        true
-    }
-    fn close(&mut self) {
-        self.raster.close();
+impl TtfFace {
+    /// The glyph's color image scaled to this size: the pixels, and the box (x and y
+    /// from the pen and the baseline, width and height). The image's edges are
+    /// scaled and rounded, and the pixels resampled to fit.
+    fn color_image(&self, glyph: u16) -> Option<(Vec<u8>, i32, i32, i32, i32)> {
+        let g = self.font.color_glyph(glyph, self.size)?;
+        let s = f32::from(self.size) / f32::from(g.ppem);
+        let (left, top) = (g.left as f32, g.top as f32);
+        let x0 = round_i32(left * s);
+        let x1 = round_i32((left + g.width as f32) * s);
+        let y0 = round_i32(-top * s);
+        let y1 = round_i32((g.height as f32 - top) * s);
+        let (w, h) = (x1.saturating_sub(x0).max(1), y1.saturating_sub(y0).max(1));
+        if w > MAX_GLYPH_SIDE || h > MAX_GLYPH_SIDE {
+            return None;
+        }
+        let rgba = if (w as u32, h as u32) == (g.width, g.height) {
+            g.rgba
+        } else {
+            color::resize_rgba(&g.rgba, g.width as usize, g.height as usize, w as usize, h as usize)
+        };
+        Some((rgba, x0, y0, w, h))
     }
 }
 
@@ -228,8 +237,16 @@ impl GlyphSource for TtfFace {
         if m.w <= 0 || m.h <= 0 {
             return false;
         }
+        if let Some(rgba) = self.color.get(&c) {
+            out.size = Size::new(m.w, m.h);
+            out.format = GlyphFormat::Rgba;
+            out.color = true;
+            out.data.clear();
+            out.data.extend_from_slice(rgba);
+            return true;
+        }
         self.raster.reset(m.w as usize, m.h as usize);
-        let mut sink = PixelSink { raster: &mut self.raster, scale: self.scale, x0: m.x as f32, y0: m.y as f32 };
+        let mut sink = PixelSink::new(&mut self.raster, self.scale, m.x as f32, m.y as f32);
         self.font.outline(glyph, &mut sink);
         out.size = Size::new(m.w, m.h);
         out.format = GlyphFormat::Alpha;

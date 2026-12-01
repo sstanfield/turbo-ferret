@@ -15,6 +15,7 @@ use alloc::vec::Vec;
 use turbo_ferret::math::{abs, ceil, floor, sqrt};
 
 use crate::cff::Cff;
+use crate::color::ColorTables;
 
 /// How deep composite glyphs may nest (the specification suggests a limit; fonts
 /// in the wild use 1 or 2).
@@ -99,6 +100,8 @@ enum Outlines {
     Glyf { loca_long: bool, loca: Table, glyf: Table },
     /// PostScript: the `CFF ` table.
     Cff(Cff),
+    /// None: a font of color bitmaps only (`sbix` or `CBDT`).
+    None,
 }
 
 /// The character map subtable in use.
@@ -126,6 +129,7 @@ pub struct Font {
     num_h_metrics: u16,
     hmtx: Table,
     cmap: Option<Cmap>,
+    color: ColorTables,
 }
 
 // Big-endian reads; `None` past the end.
@@ -252,15 +256,32 @@ impl Font {
                 num_glyphs = num_glyphs.min(u16::try_from(cff.num_glyphs()).unwrap_or(u16::MAX));
                 Outlines::Cff(cff)
             }
-            _ => return None,
+            _ => Outlines::None,
         };
+        let color = ColorTables::locate(d, find);
+        // A font without outlines is only of use with color bitmaps.
+        if matches!(outlines, Outlines::None) && color.sbix.is_none() && color.cb.is_none() {
+            return None;
+        }
         let ascent = i16_at(d, hhea.offset + 4)?;
         let descent = i16_at(d, hhea.offset + 6)?;
         let line_gap = i16_at(d, hhea.offset + 8)?;
         let num_h_metrics = u16_at(d, hhea.offset + 34)?;
         let cmap = find(b"cmap").and_then(|t| pick_cmap(d, t));
 
-        Some(Font { units_per_em, num_glyphs, outlines, ascent, descent, line_gap, num_h_metrics, hmtx, cmap, data })
+        Some(Font {
+            units_per_em,
+            num_glyphs,
+            outlines,
+            ascent,
+            descent,
+            line_gap,
+            num_h_metrics,
+            hmtx,
+            cmap,
+            color,
+            data,
+        })
     }
 
     /// The file this font was parsed from.
@@ -403,6 +424,15 @@ impl Font {
         matches!(self.outlines, Outlines::Cff(_))
     }
 
+    /// False for a font of color bitmaps only (no `glyf` or `CFF ` table).
+    pub fn has_outlines(&self) -> bool {
+        !matches!(self.outlines, Outlines::None)
+    }
+
+    pub(crate) fn color_tables(&self) -> &ColorTables {
+        &self.color
+    }
+
     /// The glyph's data in `glyf`, or `None` if it has no outline (a space), the
     /// font has no `glyf` table, or the file is malformed.
     fn glyph_data(&self, glyph: u16) -> Option<&[u8]> {
@@ -470,6 +500,7 @@ impl Font {
                 let mut pen = Pen::new(sink, f32::from(self.units_per_em) / 10_000.0);
                 cff.outline(&self.data, glyph, &mut pen).is_some()
             }
+            Outlines::None => false,
         }
     }
 

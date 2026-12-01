@@ -14,12 +14,13 @@ ui.create_font_face(FontDesc::new(tbid!("DejaVu"), 14));
 ```
 
 Supported: TrueType outlines (`glyf`, simple and composite glyphs), PostScript
-outlines (`.otf` with a `CFF ` table, CID-keyed fonts included), Unicode
+outlines (`.otf` with a `CFF ` table, CID-keyed fonts included), color glyphs
+(`sbix` and `CBDT` PNG bitmaps, `COLR` version 0 layers), Unicode
 character maps of formats 4 and 12, any font of a `.ttc` collection
 (`Font::parse_index`; the backend opens the first).
 
-Not supported: `CFF2` outlines, hinting, kerning, shaping,
-variable-font axes, color glyphs. Turbo Badger's TrueType backends did not kern or
+Not supported: `CFF2` outlines, `COLR` version 1, hinting, kerning, shaping,
+variable-font axes. Turbo Badger's TrueType backends did not kern or
 shape either.
 
 An app that should not carry a rasterizer can turn its fonts into bitmaps ahead of

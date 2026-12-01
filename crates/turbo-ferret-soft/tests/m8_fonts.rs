@@ -169,3 +169,36 @@ fn cff_text_golden() {
     ui.paint(&mut r);
     assert_golden("cff_text", &r);
 }
+
+/// Color glyphs: emoji from a CBDT, an sbix and a COLR font (the test fonts of
+/// `crates/turbo-ferret-ttf/tests/fonts`), at two sizes, over the background.
+#[test]
+fn color_glyphs_golden() {
+    let root_dir = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));
+    let size = Size::new(300, 130);
+    let mut ui = Ui::new(Config::default(), Services::with_loader(FsLoader::new(root_dir)));
+    ui.services_mut().log = None;
+    ui.fonts_mut().add_backend(Box::new(TtfBackend::new()));
+    let fonts = "crates/turbo-ferret-ttf/tests/fonts";
+    let mut src = String::from("TBLayout: axis: y, distribution: gravity, position: left, spacing: 4\n");
+    for name in ["CBDT", "Sbix", "COLR"] {
+        ui.add_font(name, &format!("{fonts}/TFTestEmoji{name}.ttf"));
+        src.push_str("\tTBLayout: spacing: 12\n");
+        for s in [16, 32] {
+            assert!(ui.create_font_face(FontDesc::new(TbId::new(name), s)), "{name} at {s}");
+            src.push_str(&format!(
+                "\t\tTBTextField: text: \"\u{1F600}\u{2764}\u{1F44D}\u{1F980}\"\n\t\t\tfont: name: {name}, size: {s}\n"
+            ));
+        }
+    }
+    ui.set_viewport(size);
+    let root = ui.root();
+    let ids = ui.inflate(root, &src).unwrap();
+    ui.set_rect(ids[0], Rect::new(8, 6, 284, 118));
+    ui.update();
+
+    let mut r = SoftRenderer::new(size);
+    r.clear(BG);
+    ui.paint(&mut r);
+    assert_golden("color_glyphs", &r);
+}

@@ -7,6 +7,12 @@ rust-version.workspace = true
 license.workspace = true
 include = ["src/**/*.rs", "Cargo.toml", "README.md", "LICENSE", "NOTICE"]
 
+[features]
+default = ["png"]
+# Decode the PNG images of color glyphs (sbix, CBDT) with the core's decoder.
+# Without it, `Font::color_glyph_png` still gives the PNG bytes.
+png = ["turbo-ferret/png"]
+
 [dependencies]
 turbo-ferret = { path = "../turbo-ferret", default-features = false }
 

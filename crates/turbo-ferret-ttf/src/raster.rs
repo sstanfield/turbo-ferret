@@ -16,6 +16,8 @@ use alloc::vec::Vec;
 
 use turbo_ferret::math::{abs, ceil, sqrt};
 
+use crate::font::OutlineSink;
+
 /// How far (in pixels) the lines drawn for a curve may be from it.
 const CURVE_TOLERANCE: f32 = 0.02;
 
@@ -221,5 +223,50 @@ impl Raster {
         let mut out = vec![];
         self.coverage(&mut out);
         out
+    }
+}
+
+/// Scales an outline to pixels and feeds the rasterizer.
+pub(crate) struct PixelSink<'a> {
+    raster: &'a mut Raster,
+    scale: f32,
+    /// The bitmap's top-left corner, in pixels.
+    x0: f32,
+    y0: f32,
+}
+
+impl<'a> PixelSink<'a> {
+    /// Pixels per font unit `scale`; `(x0, y0)` is the bitmap's top-left corner in
+    /// pixels (y down).
+    pub(crate) fn new(raster: &'a mut Raster, scale: f32, x0: f32, y0: f32) -> PixelSink<'a> {
+        PixelSink { raster, scale, x0, y0 }
+    }
+
+    fn px(&self, x: f32, y: f32) -> (f32, f32) {
+        (x * self.scale - self.x0, -y * self.scale - self.y0)
+    }
+}
+
+impl OutlineSink for PixelSink<'_> {
+    fn move_to(&mut self, x: f32, y: f32) {
+        let p = self.px(x, y);
+        self.raster.move_to(p.0, p.1);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        let p = self.px(x, y);
+        self.raster.line_to(p.0, p.1);
+    }
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        let c = self.px(cx, cy);
+        let p = self.px(x, y);
+        self.raster.quad_to(c.0, c.1, p.0, p.1);
+    }
+    fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) -> bool {
+        let (c1, c2, p) = (self.px(c1x, c1y), self.px(c2x, c2y), self.px(x, y));
+        self.raster.cubic_to(c1.0, c1.1, c2.0, c2.1, p.0, p.1);
+        true
+    }
+    fn close(&mut self) {
+        self.raster.close();
     }
 }
