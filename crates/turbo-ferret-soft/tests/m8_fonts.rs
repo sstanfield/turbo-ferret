@@ -127,3 +127,45 @@ fn color_strip_fonts_golden() {
     ui.paint(&mut r);
     assert_golden("color_strip_fonts", &r);
 }
+
+/// PostScript (CFF) outlines: Source Code Pro from its `.otf` and, below each line,
+/// from its `.ttf` (the same design with TrueType outlines), and a CID-keyed CJK
+/// font. The test fonts live in `crates/turbo-ferret-ttf/tests/fonts`.
+#[test]
+fn cff_text_golden() {
+    let root_dir = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));
+    let size = Size::new(400, 150);
+    let mut ui = Ui::new(Config::default(), Services::with_loader(FsLoader::new(root_dir)));
+    ui.services_mut().log = None;
+    ui.fonts_mut().add_backend(Box::new(TtfBackend::new()));
+    let fonts = "crates/turbo-ferret-ttf/tests/fonts";
+    ui.add_font("Otf", &format!("{fonts}/SourceCodePro-Regular.otf"));
+    ui.add_font("Ttf", &format!("{fonts}/SourceCodePro-Regular.ttf"));
+    ui.add_font("Cjk", &format!("{fonts}/TFTestCJK.otf"));
+    let (otf, ttf, cjk) = (tbid!("Otf"), tbid!("Ttf"), tbid!("Cjk"));
+    for (id, s) in [(otf, 13), (ttf, 13), (otf, 24), (ttf, 24), (cjk, 22)] {
+        assert!(ui.create_font_face(FontDesc::new(id, s)), "{id:?} at {s}");
+    }
+    // The same advances from both builds.
+    let line = "fn main() { let x = 0x1F; } // ß€@&";
+    assert_eq!(ui.text_width(FontDesc::new(otf, 13), line), ui.text_width(FontDesc::new(ttf, 13), line));
+
+    let src = format!(
+        "TBLayout: axis: y, distribution: gravity, position: left, spacing: 2\n\
+         \tTBTextField: text: \"{line}\"\n\t\tfont: name: Otf, size: 13\n\
+         \tTBTextField: text: \"{line}\"\n\t\tfont: name: Ttf, size: 13\n\
+         \tTBTextField: text: \"Sphinx of black quartz\"\n\t\tfont: name: Otf, size: 24\n\
+         \tTBTextField: text: \"Sphinx of black quartz\"\n\t\tfont: name: Ttf, size: 24\n\
+         \tTBTextField: text: \"日本語 中文 あいう アイウ 한국…\"\n\t\tfont: name: Cjk, size: 22\n"
+    );
+    ui.set_viewport(size);
+    let root = ui.root();
+    let ids = ui.inflate(root, &src).unwrap();
+    ui.set_rect(ids[0], Rect::new(8, 6, 384, 138));
+    ui.update();
+
+    let mut r = SoftRenderer::new(size);
+    r.clear(BG);
+    ui.paint(&mut r);
+    assert_golden("cff_text", &r);
+}

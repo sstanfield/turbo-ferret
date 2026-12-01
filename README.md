@@ -9,7 +9,7 @@ A small, host-driven UI toolkit for games. The host owns the loop, feeds input a
 | `crates/turbo-ferret` | The core: widget tree, layout, skin, fonts (bitmap fonts), images, resources, PNG decoder, widgets (basic ones, scrolling, containers, lists, menus, message windows, edit fields, images). `no_std`. Feature `default-font` (on by default): a built-in font, so text is readable before a font is loaded. Feature `debug`: overlays and a debug window. |
 | `crates/turbo-ferret-soft` | Software renderer into an RGBA buffer (`no_std`, zero deps); used for golden-image tests. |
 | `crates/turbo-ferret-miniquad` | OpenGL/GLES/WebGL renderer and input adapter on miniquad. |
-| `crates/turbo-ferret-ttf` | TrueType fonts: its own parser and rasterizer (`no_std`, no deps beyond the core). Optional. |
+| `crates/turbo-ferret-ttf` | TrueType and OpenType (CFF) fonts: its own parser and rasterizer (`no_std`, no deps beyond the core). Optional. |
 | `tools/fontgen` | `turbo-ferret-fontgen`: turns a TrueType font into a bitmap font, for apps that should not carry a rasterizer (not published). |
 | `demo` | Turbo Badger's demo01, ported (not published). |
 

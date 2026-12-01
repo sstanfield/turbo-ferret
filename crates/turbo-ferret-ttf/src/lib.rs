@@ -1,5 +1,5 @@
-//! TrueType fonts for Turbo Ferret: a parser, an anti-aliased rasterizer and a
-//! [`FontBackend`] that puts them behind the font manager.
+//! TrueType and OpenType fonts for Turbo Ferret: a parser, an anti-aliased
+//! rasterizer and a [`FontBackend`] that puts them behind the font manager.
 //!
 //! Turbo Ferret is a Rust port of Turbo Badger by Emil Segerås
 //! (<https://github.com/fruxo/turbobadger>). It is not the original software, and it
@@ -19,8 +19,11 @@
 //!
 //! # What is supported
 //!
-//! - TrueType outlines (`glyf`): simple and composite glyphs. Fonts with PostScript
-//!   outlines (`.otf` with a `CFF ` table) are refused.
+//! - TrueType outlines (`glyf`): simple and composite glyphs.
+//! - PostScript outlines (`.otf` with a `CFF ` table, Type 2 charstrings), CID-keyed
+//!   fonts included. Their curves are cubic: [`OutlineSink::cubic_to`] receives them,
+//!   or the font sends them as quadratics to a sink that declines. `CFF2` (variable
+//!   PostScript outlines) is refused.
 //! - Character maps of formats 4 and 12 (and 0 and 6) in a Unicode encoding.
 //! - Any font of a `.ttc` collection ([`Font::collection_len`],
 //!   [`Font::parse_index`]). [`TtfBackend`] opens the first.
@@ -39,6 +42,7 @@
 
 extern crate alloc;
 
+mod cff;
 mod font;
 mod raster;
 
@@ -53,6 +57,7 @@ use turbo_ferret::font::{FontBackend, FontMetrics, GlyphFormat, GlyphImage, Glyp
 use turbo_ferret::geom::Size;
 use turbo_ferret::math::{ceil, floor, round_i32};
 
+use font::BoundsSink;
 pub use font::{Bounds, Font, OutlineSink};
 pub use raster::Raster;
 
@@ -93,7 +98,7 @@ impl FontBackend for TtfBackend {
     }
 }
 
-/// A TrueType font at one pixel size. TB: STBFontRenderer
+/// A font at one pixel size. TB: STBFontRenderer
 pub struct TtfFace {
     font: Rc<Font>,
     /// Pixels per font unit.
@@ -168,69 +173,6 @@ impl TtfFace {
     }
 }
 
-/// Finds the box of an outline, in font units: its points, and where its curves
-/// turn.
-#[derive(Default)]
-struct BoundsSink {
-    pen: (f32, f32),
-    /// x_min, y_min, x_max, y_max, once there is a point.
-    bounds: Option<(f32, f32, f32, f32)>,
-}
-
-impl BoundsSink {
-    fn add(&mut self, x: f32, y: f32) {
-        if !(x.is_finite() && y.is_finite()) {
-            return;
-        }
-        self.bounds = Some(match self.bounds {
-            None => (x, y, x, y),
-            Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
-        });
-    }
-
-    /// The box, if the outline has an area.
-    fn get(&self) -> Option<(f32, f32, f32, f32)> {
-        self.bounds.filter(|b| b.2 > b.0 && b.3 > b.1)
-    }
-}
-
-/// Where a quadratic Bézier through `p0`, `c`, `p1` turns on one axis, if it does
-/// between its ends.
-fn quad_extreme(p0: f32, c: f32, p1: f32) -> Option<f32> {
-    let d = p0 - 2.0 * c + p1;
-    if d == 0.0 {
-        return None;
-    }
-    let t = (p0 - c) / d;
-    (t > 0.0 && t < 1.0).then(|| {
-        let u = 1.0 - t;
-        u * u * p0 + 2.0 * u * t * c + t * t * p1
-    })
-}
-
-impl OutlineSink for BoundsSink {
-    fn move_to(&mut self, x: f32, y: f32) {
-        self.add(x, y);
-        self.pen = (x, y);
-    }
-    fn line_to(&mut self, x: f32, y: f32) {
-        self.add(x, y);
-        self.pen = (x, y);
-    }
-    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
-        let (px, py) = self.pen;
-        self.add(x, y);
-        if let Some(ex) = quad_extreme(px, cx, x) {
-            self.add(ex, py);
-        }
-        if let Some(ey) = quad_extreme(py, cy, y) {
-            self.add(px, ey);
-        }
-        self.pen = (x, y);
-    }
-    fn close(&mut self) {}
-}
-
 /// Scales an outline to pixels and feeds the rasterizer.
 struct PixelSink<'a> {
     raster: &'a mut Raster,
@@ -259,6 +201,11 @@ impl OutlineSink for PixelSink<'_> {
         let c = self.px(cx, cy);
         let p = self.px(x, y);
         self.raster.quad_to(c.0, c.1, p.0, p.1);
+    }
+    fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) -> bool {
+        let (c1, c2, p) = (self.px(c1x, c1y), self.px(c2x, c2y), self.px(x, y));
+        self.raster.cubic_to(c1.0, c1.1, c2.0, c2.1, p.0, p.1);
+        true
     }
     fn close(&mut self) {
         self.raster.close();

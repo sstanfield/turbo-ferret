@@ -1,0 +1,33 @@
+# Fuzz target for the font parsers (TrueType, CFF, collections). Not a workspace
+# member (the root Cargo.toml excludes this directory). Run with a nightly toolchain:
+#
+#   cargo +nightly fuzz run font
+#
+# Seed the corpus with the test fonts for much better coverage:
+#
+#   mkdir -p corpus/font && cp ../tests/fonts/*.[ot]tf corpus/font/
+
+[package]
+name = "turbo-ferret-ttf-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+# Its own workspace root: Cargo treats anything under a member's directory as a member.
+[workspace]
+members = ["."]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+turbo-ferret = { path = "../../turbo-ferret", default-features = false }
+turbo-ferret-ttf = { path = ".." }
+
+[[bin]]
+name = "font"
+path = "fuzz_targets/font.rs"
+test = false
+doc = false
+bench = false

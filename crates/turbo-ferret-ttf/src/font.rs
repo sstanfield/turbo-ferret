@@ -1,5 +1,6 @@
-//! Reading a TrueType file: the table directory, the tables a rasterizer needs, the
-//! character map and glyph outlines.
+//! Reading a TrueType or OpenType file: the table directory, the tables a rasterizer
+//! needs, the character map and glyph outlines (TrueType `glyf` here, PostScript
+//! `CFF ` in `cff.rs`).
 //!
 //! Every read is bounds checked and a file that does not make sense gives `None`
 //! (or an empty glyph), never a panic.
@@ -11,6 +12,10 @@
 
 use alloc::vec::Vec;
 
+use turbo_ferret::math::{abs, ceil, floor, sqrt};
+
+use crate::cff::Cff;
+
 /// How deep composite glyphs may nest (the specification suggests a limit; fonts
 /// in the wild use 1 or 2).
 const MAX_COMPONENT_DEPTH: u32 = 8;
@@ -19,17 +24,27 @@ const MAX_COMPONENT_DEPTH: u32 = 8;
 /// a glyph take unbounded time (composites can reference each other many times).
 const MAX_GLYPH_POINTS: u32 = 100_000;
 
-/// Receives a glyph outline in font units (y up), contour by contour. Curves are
-/// quadratic Béziers.
+/// Receives a glyph outline in font units (y up), contour by contour. TrueType
+/// curves are quadratic Béziers, PostScript (CFF) curves cubic ones.
 pub trait OutlineSink {
     fn move_to(&mut self, x: f32, y: f32);
     fn line_to(&mut self, x: f32, y: f32);
     fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32);
+    /// A cubic Bézier from the current point through the control points `c1` and
+    /// `c2` to `(x, y)`. Return `true` if the sink drew it. The default returns
+    /// `false` without doing anything, and the font then sends the curve as
+    /// quadratics through [`quad_to`](Self::quad_to) instead, within a ten-thousandth
+    /// of the em of it; so a sink written for TrueType outlines draws CFF ones too.
+    fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) -> bool {
+        let _ = (c1x, c1y, c2x, c2y, x, y);
+        false
+    }
     /// The contour is closed with a line back to its start.
     fn close(&mut self);
 }
 
-/// A glyph's bounding box in font units (y up), from the glyph header.
+/// A glyph's bounding box in font units (y up): from the glyph header for
+/// TrueType outlines, from the outline for CFF ones (which have no header).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Bounds {
     pub x_min: i16,
@@ -71,9 +86,19 @@ impl Transform {
 
 /// A byte range of the file.
 #[derive(Copy, Clone, Debug, Default)]
-struct Table {
-    offset: usize,
-    len: usize,
+pub(crate) struct Table {
+    pub(crate) offset: usize,
+    pub(crate) len: usize,
+}
+
+/// Where the glyph outlines are.
+#[derive(Clone, Debug)]
+enum Outlines {
+    /// TrueType: `glyf`, located through `loca`, which holds 32-bit offsets if
+    /// `loca_long` (else 16-bit ones, in units of two bytes).
+    Glyf { loca_long: bool, loca: Table, glyf: Table },
+    /// PostScript: the `CFF ` table.
+    Cff(Cff),
 }
 
 /// The character map subtable in use.
@@ -84,39 +109,37 @@ struct Cmap {
     format: u16,
 }
 
-/// A parsed TrueType font (outlines in a `glyf` table). Fonts with PostScript
-/// outlines (`CFF `), bitmap-only fonts and variable-font variations are not
-/// supported: the first two fail to parse, the last renders the default instance.
+/// A parsed font: TrueType outlines (a `glyf` table) or PostScript ones (a `CFF `
+/// table, sfnt version `OTTO`). `CFF2` fonts, bitmap-only fonts and variable-font
+/// variations are not supported: the first two fail to parse, the last renders the
+/// default instance.
 #[derive(Clone, Debug)]
 pub struct Font {
     data: Vec<u8>,
     units_per_em: u16,
     num_glyphs: u16,
-    /// `loca` holds 32-bit offsets (else 16-bit, in units of two bytes).
-    loca_long: bool,
+    outlines: Outlines,
     ascent: i16,
     descent: i16,
     line_gap: i16,
     /// Number of (advance, bearing) pairs in `hmtx`; later glyphs repeat the last advance.
     num_h_metrics: u16,
     hmtx: Table,
-    loca: Table,
-    glyf: Table,
     cmap: Option<Cmap>,
 }
 
 // Big-endian reads; `None` past the end.
-fn u8_at(d: &[u8], o: usize) -> Option<u8> {
+pub(crate) fn u8_at(d: &[u8], o: usize) -> Option<u8> {
     d.get(o).copied()
 }
-fn u16_at(d: &[u8], o: usize) -> Option<u16> {
+pub(crate) fn u16_at(d: &[u8], o: usize) -> Option<u16> {
     let b = d.get(o..o.checked_add(2)?)?;
     Some(u16::from_be_bytes([b[0], b[1]]))
 }
 fn i16_at(d: &[u8], o: usize) -> Option<i16> {
     u16_at(d, o).map(|v| v as i16)
 }
-fn u32_at(d: &[u8], o: usize) -> Option<u32> {
+pub(crate) fn u32_at(d: &[u8], o: usize) -> Option<u32> {
     let b = d.get(o..o.checked_add(4)?)?;
     Some(u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
 }
@@ -175,15 +198,14 @@ impl Font {
     }
 
     /// Parse font `index` of a `.ttc` collection (index 0 for a single font). `None`
-    /// if there is no such font, it is not a TrueType font with `glyf` outlines, or a
-    /// required table is missing or malformed. The whole file is kept: table offsets
-    /// in a collection are from the start of the file.
+    /// if there is no such font, it has neither `glyf` nor `CFF ` outlines (a `CFF2`
+    /// font, for one), or a required table is missing or malformed. The whole file is
+    /// kept: table offsets in a collection are from the start of the file.
     pub fn parse_index(data: Vec<u8>, index: usize) -> Option<Font> {
         let d = &data[..];
         let base = font_offset(d, index)?;
         let tag = u32_at(d, base)?;
-        // 0x00010000 and 'true' are TrueType outlines. 'OTTO' has CFF outlines.
-        if tag != TAG_SFNT_1 && tag != TAG_TRUE {
+        if !is_sfnt_tag(tag) {
             return None;
         }
         let num_tables = u16_at(d, base + 4)? as usize;
@@ -206,40 +228,39 @@ impl Font {
         let maxp = find(b"maxp")?;
         let hhea = find(b"hhea")?;
         let hmtx = find(b"hmtx")?;
-        let loca = find(b"loca")?;
-        let glyf = find(b"glyf")?;
 
         // (The specification allows 16 to 16384.)
         let units_per_em = u16_at(d, head.offset + 18)?;
         if units_per_em < 16 {
             return None;
         }
-        let loca_long = match i16_at(d, head.offset + 50)? {
-            0 => false,
-            1 => true,
+        let mut num_glyphs = u16_at(d, maxp.offset + 4)?;
+        // The sfnt version says which outlines to expect, but fonts in the wild
+        // are not always right about it: the tables decide.
+        let outlines = match (find(b"glyf"), find(b"loca"), find(b"CFF ")) {
+            (Some(glyf), Some(loca), _) => {
+                let loca_long = match i16_at(d, head.offset + 50)? {
+                    0 => false,
+                    1 => true,
+                    _ => return None,
+                };
+                Outlines::Glyf { loca_long, loca, glyf }
+            }
+            (_, _, Some(cff)) => {
+                let cff = Cff::parse(d, cff)?;
+                // Only glyphs with a charstring can be drawn.
+                num_glyphs = num_glyphs.min(u16::try_from(cff.num_glyphs()).unwrap_or(u16::MAX));
+                Outlines::Cff(cff)
+            }
             _ => return None,
         };
-        let num_glyphs = u16_at(d, maxp.offset + 4)?;
         let ascent = i16_at(d, hhea.offset + 4)?;
         let descent = i16_at(d, hhea.offset + 6)?;
         let line_gap = i16_at(d, hhea.offset + 8)?;
         let num_h_metrics = u16_at(d, hhea.offset + 34)?;
         let cmap = find(b"cmap").and_then(|t| pick_cmap(d, t));
 
-        Some(Font {
-            units_per_em,
-            num_glyphs,
-            loca_long,
-            ascent,
-            descent,
-            line_gap,
-            num_h_metrics,
-            hmtx,
-            loca,
-            glyf,
-            cmap,
-            data,
-        })
+        Some(Font { units_per_em, num_glyphs, outlines, ascent, descent, line_gap, num_h_metrics, hmtx, cmap, data })
     }
 
     /// The file this font was parsed from.
@@ -377,43 +398,79 @@ impl Font {
         u16_at(&self.data, t.offset + o)
     }
 
-    /// The glyph's data in `glyf`, or `None` if it has no outline (a space) or the
-    /// file is malformed.
+    /// True if the outlines are PostScript ones (a `CFF ` table), with cubic curves.
+    pub fn has_cff_outlines(&self) -> bool {
+        matches!(self.outlines, Outlines::Cff(_))
+    }
+
+    /// The glyph's data in `glyf`, or `None` if it has no outline (a space), the
+    /// font has no `glyf` table, or the file is malformed.
     fn glyph_data(&self, glyph: u16) -> Option<&[u8]> {
+        let Outlines::Glyf { loca_long, loca, glyf } = self.outlines else {
+            return None;
+        };
         if glyph >= self.num_glyphs {
             return None;
         }
         let g = glyph as usize;
-        let (start, end) = if self.loca_long {
+        let (start, end) = if loca_long {
             let at = |i: usize| -> Option<usize> {
-                if i * 4 + 4 > self.loca.len {
+                if i * 4 + 4 > loca.len {
                     return None;
                 }
-                Some(u32_at(&self.data, self.loca.offset + i * 4)? as usize)
+                Some(u32_at(&self.data, loca.offset + i * 4)? as usize)
             };
             (at(g)?, at(g + 1)?)
         } else {
-            let at = |i: usize| -> Option<usize> { Some(self.table_u16(self.loca, i * 2)? as usize * 2) };
+            let at = |i: usize| -> Option<usize> { Some(self.table_u16(loca, i * 2)? as usize * 2) };
             (at(g)?, at(g + 1)?)
         };
-        if end <= start || end > self.glyf.len {
+        if end <= start || end > glyf.len {
             return None;
         }
-        self.data.get(self.glyf.offset + start..self.glyf.offset + end)
+        self.data.get(glyf.offset + start..glyf.offset + end)
     }
 
     /// The bounding box of the glyph's outline, or `None` if it has none (a space).
+    /// For TrueType outlines it is the box in the glyph's header (cheap; a few fonts
+    /// have it wrong). CFF glyphs have no header: their box is worked out from the
+    /// outline on every call (the points, and where the curves turn), rounded out to
+    /// whole font units.
     pub fn glyph_bounds(&self, glyph: u16) -> Option<Bounds> {
+        if let Outlines::Cff(_) = self.outlines {
+            let mut sink = BoundsSink::default();
+            self.outline(glyph, &mut sink);
+            let (x0, y0, x1, y1) = sink.get()?;
+            let unit = |v: f32| v.clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16;
+            return Some(Bounds {
+                x_min: unit(floor(x0)),
+                y_min: unit(floor(y0)),
+                x_max: unit(ceil(x1)),
+                y_max: unit(ceil(y1)),
+            });
+        }
         let d = self.glyph_data(glyph)?;
         let b = Bounds { x_min: i16_at(d, 2)?, y_min: i16_at(d, 4)?, x_max: i16_at(d, 6)?, y_max: i16_at(d, 8)? };
         (b.x_max > b.x_min && b.y_max > b.y_min).then_some(b)
     }
 
     /// Send the glyph's outline to `sink`. False if the glyph has no outline or its
-    /// data is malformed (what was read before the error has been sent already).
+    /// data is malformed (what was read before the error has been sent already, and
+    /// the contour open at that point is closed).
     pub fn outline(&self, glyph: u16, sink: &mut dyn OutlineSink) -> bool {
-        let mut budget = MAX_GLYPH_POINTS;
-        self.outline_inner(glyph, &Transform::IDENTITY, 0, &mut budget, sink).is_some()
+        match &self.outlines {
+            Outlines::Glyf { .. } => {
+                let mut budget = MAX_GLYPH_POINTS;
+                self.outline_inner(glyph, &Transform::IDENTITY, 0, &mut budget, sink).is_some()
+            }
+            Outlines::Cff(cff) => {
+                if glyph >= self.num_glyphs {
+                    return false;
+                }
+                let mut pen = Pen::new(sink, f32::from(self.units_per_em) / 10_000.0);
+                cff.outline(&self.data, glyph, &mut pen).is_some()
+            }
+        }
     }
 
     fn outline_inner(
@@ -669,4 +726,193 @@ fn emit_contour(pts: &[GlyphPoint], sink: &mut dyn OutlineSink) {
         sink.quad_to(c.x, c.y, begin.0, begin.1);
     }
     sink.close();
+}
+
+/// Passes a CFF outline to a sink, keeping the current point so that a cubic the
+/// sink does not take can be sent as quadratics.
+pub(crate) struct Pen<'s> {
+    sink: &'s mut dyn OutlineSink,
+    x: f32,
+    y: f32,
+    /// How far (in font units) the quadratics may stray from a cubic.
+    tolerance: f32,
+}
+
+/// Most quadratics one cubic is cut into.
+const MAX_QUADS_PER_CUBIC: u32 = 16;
+
+impl<'s> Pen<'s> {
+    pub(crate) fn new(sink: &'s mut dyn OutlineSink, tolerance: f32) -> Pen<'s> {
+        Pen { sink, x: 0.0, y: 0.0, tolerance }
+    }
+
+    pub(crate) fn move_to(&mut self, x: f32, y: f32) {
+        self.sink.move_to(x, y);
+        (self.x, self.y) = (x, y);
+    }
+
+    pub(crate) fn line_to(&mut self, x: f32, y: f32) -> Option<()> {
+        self.sink.line_to(x, y);
+        (self.x, self.y) = (x, y);
+        Some(())
+    }
+
+    pub(crate) fn close(&mut self) {
+        self.sink.close();
+    }
+
+    pub(crate) fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) -> Option<()> {
+        if !self.sink.cubic_to(c1x, c1y, c2x, c2y, x, y) {
+            cubic_as_quads(self.sink, (self.x, self.y), (c1x, c1y), (c2x, c2y), (x, y), self.tolerance);
+        }
+        (self.x, self.y) = (x, y);
+        Some(())
+    }
+}
+
+/// Send the cubic `p0 c1 c2 p3` to `sink` as quadratics that stay within about
+/// `tolerance` of it. Each of `n` equal pieces of the cubic becomes the quadratic
+/// whose control point is where the piece's two end tangents meet on average
+/// (`(3 (c1 + c2) - p0 - p3) / 4`); its error is at most `sqrt(3) / 36` of the
+/// piece's third difference, which shrinks with `n` cubed.
+fn cubic_as_quads(
+    sink: &mut dyn OutlineSink,
+    p0: (f32, f32),
+    c1: (f32, f32),
+    c2: (f32, f32),
+    p3: (f32, f32),
+    tolerance: f32,
+) {
+    let (tx, ty) = (p3.0 - 3.0 * c2.0 + 3.0 * c1.0 - p0.0, p3.1 - 3.0 * c2.1 + 3.0 * c1.1 - p0.1);
+    let error = sqrt(tx * tx + ty * ty) * (1.732_050_8 / 36.0);
+    let mut n = 1u32;
+    while n < MAX_QUADS_PER_CUBIC && error.is_finite() && error > tolerance * (n * n * n) as f32 {
+        n += 1;
+    }
+    // The point and the derivative at t.
+    let at = |t: f32| -> ((f32, f32), (f32, f32)) {
+        let u = 1.0 - t;
+        let p = (
+            u * u * u * p0.0 + 3.0 * u * u * t * c1.0 + 3.0 * u * t * t * c2.0 + t * t * t * p3.0,
+            u * u * u * p0.1 + 3.0 * u * u * t * c1.1 + 3.0 * u * t * t * c2.1 + t * t * t * p3.1,
+        );
+        let d = (
+            3.0 * (u * u * (c1.0 - p0.0) + 2.0 * u * t * (c2.0 - c1.0) + t * t * (p3.0 - c2.0)),
+            3.0 * (u * u * (c1.1 - p0.1) + 2.0 * u * t * (c2.1 - c1.1) + t * t * (p3.1 - c2.1)),
+        );
+        (p, d)
+    };
+    let step = 1.0 / n as f32;
+    let (mut a, mut da) = (p0, at(0.0).1);
+    for i in 1..=n {
+        let (b, db) = if i == n { (p3, at(1.0).1) } else { at(i as f32 * step) };
+        // The piece's own control points, then the quadratic's.
+        let k = step / 3.0;
+        let (q1, q2) = ((a.0 + da.0 * k, a.1 + da.1 * k), (b.0 - db.0 * k, b.1 - db.1 * k));
+        let c = ((3.0 * (q1.0 + q2.0) - a.0 - b.0) * 0.25, (3.0 * (q1.1 + q2.1) - a.1 - b.1) * 0.25);
+        sink.quad_to(c.0, c.1, b.0, b.1);
+        (a, da) = (b, db);
+    }
+}
+
+/// Finds the box of an outline, in font units: its points, and where its curves
+/// turn.
+#[derive(Default)]
+pub(crate) struct BoundsSink {
+    pen: (f32, f32),
+    /// x_min, y_min, x_max, y_max, once there is a point.
+    bounds: Option<(f32, f32, f32, f32)>,
+}
+
+impl BoundsSink {
+    fn add(&mut self, x: f32, y: f32) {
+        if !(x.is_finite() && y.is_finite()) {
+            return;
+        }
+        self.bounds = Some(match self.bounds {
+            None => (x, y, x, y),
+            Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
+        });
+    }
+
+    /// The box, if the outline has an area.
+    pub(crate) fn get(&self) -> Option<(f32, f32, f32, f32)> {
+        self.bounds.filter(|b| b.2 > b.0 && b.3 > b.1)
+    }
+}
+
+/// Where a quadratic Bézier through `p0`, `c`, `p1` turns on one axis, if it does
+/// between its ends.
+fn quad_extreme(p0: f32, c: f32, p1: f32) -> Option<f32> {
+    let d = p0 - 2.0 * c + p1;
+    if d == 0.0 {
+        return None;
+    }
+    let t = (p0 - c) / d;
+    (t > 0.0 && t < 1.0).then(|| {
+        let u = 1.0 - t;
+        u * u * p0 + 2.0 * u * t * c + t * t * p1
+    })
+}
+
+/// Where a cubic Bézier through `p0`, `c1`, `c2`, `p3` turns on one axis between
+/// its ends (up to two places): the roots of its derivative,
+/// `a t² + b t + c` with the coefficients below.
+fn cubic_extremes(p0: f32, c1: f32, c2: f32, p3: f32) -> [Option<f32>; 2] {
+    let a = p3 - 3.0 * c2 + 3.0 * c1 - p0;
+    let b = 2.0 * (c2 - 2.0 * c1 + p0);
+    let c = c1 - p0;
+    let value = |t: f32| -> Option<f32> {
+        (t > 0.0 && t < 1.0).then(|| {
+            let u = 1.0 - t;
+            u * u * u * p0 + 3.0 * u * u * t * c1 + 3.0 * u * t * t * c2 + t * t * t * p3
+        })
+    };
+    if abs(a) < 1e-6 {
+        // Nearly a quadratic derivative: one root at most.
+        return if b == 0.0 { [None, None] } else { [value(-c / b), None] };
+    }
+    let disc = b * b - 4.0 * a * c;
+    if disc < 0.0 {
+        return [None, None];
+    }
+    let r = sqrt(disc);
+    [value((-b + r) / (2.0 * a)), value((-b - r) / (2.0 * a))]
+}
+
+impl OutlineSink for BoundsSink {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.add(x, y);
+        self.pen = (x, y);
+    }
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.add(x, y);
+        self.pen = (x, y);
+    }
+    fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+        let (px, py) = self.pen;
+        self.add(x, y);
+        if let Some(ex) = quad_extreme(px, cx, x) {
+            self.add(ex, py);
+        }
+        if let Some(ey) = quad_extreme(py, cy, y) {
+            self.add(px, ey);
+        }
+        self.pen = (x, y);
+    }
+    fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) -> bool {
+        let (px, py) = self.pen;
+        self.add(x, y);
+        // Only the coordinate of the turned axis matters; the other is put at the
+        // start point, which is inside the box already.
+        for ex in cubic_extremes(px, c1x, c2x, x).into_iter().flatten() {
+            self.add(ex, py);
+        }
+        for ey in cubic_extremes(py, c1y, c2y, y).into_iter().flatten() {
+            self.add(px, ey);
+        }
+        self.pen = (x, y);
+        true
+    }
+    fn close(&mut self) {}
 }

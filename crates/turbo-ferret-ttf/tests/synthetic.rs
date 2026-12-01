@@ -488,10 +488,20 @@ fn outlines_come_out_in_font_units() {
 fn other_files_are_refused() {
     assert!(Font::parse(Vec::new()).is_none());
     assert!(Font::parse(b"not a font at all, just some text".to_vec()).is_none());
-    // PostScript outlines.
+    // The tables decide, not the sfnt version: a TrueType font labelled `OTTO`
+    // reads by its `glyf` table (CFF outlines are tested in `cff.rs`).
     let mut otf = test_font(Opts::default());
     otf[..4].copy_from_slice(b"OTTO");
-    assert!(Font::parse(otf).is_none());
+    assert!(Font::parse(otf).is_some());
+    // Neither `glyf` nor `CFF `: no outlines.
+    let mut none = test_font(Opts::default());
+    let at = none.windows(4).position(|w| w == b"glyf").unwrap();
+    none[at..at + 4].copy_from_slice(b"glyX");
+    assert!(Font::parse(none).is_none());
+    // An unknown sfnt version.
+    let mut odd = test_font(Opts::default());
+    odd[..4].copy_from_slice(b"typ1");
+    assert!(Font::parse(odd).is_none());
     // A PNG.
     assert!(Font::parse(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec()).is_none());
 }

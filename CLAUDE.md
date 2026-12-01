@@ -19,7 +19,7 @@ deviations from TB, status).
 | `crates/turbo-ferret` | The core: tree, events, layout, skin, fonts, images, resources, widgets, text editing. `no_std` + `alloc`, no dependencies |
 | `crates/turbo-ferret-soft` | Software renderer (`no_std`); the golden-image tests live here |
 | `crates/turbo-ferret-miniquad` | GL renderer and input adapter on miniquad; system clipboard |
-| `crates/turbo-ferret-ttf` | Optional TrueType backend: own parser and rasterizer (`no_std`) |
+| `crates/turbo-ferret-ttf` | Optional TrueType/OpenType backend: own parser (`glyf` and `CFF ` outlines, `.ttc`) and rasterizer (`no_std`); test fonts in `tests/fonts` |
 | `tools/fontgen` | `turbo-ferret-fontgen`: TrueType to bitmap font (not published) |
 | `demo` | TB's demo01, ported; `demo/tests/screenshot.rs` drives it headlessly |
 | `resources` | TB's default skin, language, demo layouts and images; fonts made from DejaVu Sans (never TB's own, see Rules) |
@@ -51,6 +51,8 @@ cargo run -p turbo-ferret-demo                      # the windowed demo
 BLESS=1 cargo test -p turbo-ferret-soft             # rewrite golden images (then LOOK at them)
 cargo test -p turbo-ferret-demo                     # headless demo flows; writes PNGs to target/
 FUZZ_FULL=1 cargo test -p turbo-ferret --test review_edit_fuzz
+FONT_FUZZ_ITER=20000 cargo test --release -p turbo-ferret-ttf --test cff damaged   # random damage to the CFF test fonts
+(cd crates/turbo-ferret-ttf/fuzz && cargo +nightly fuzz run font)                  # see its Cargo.toml for the corpus
 cargo test -p turbo-ferret --test review_core_fuzz -- --ignored
 cargo run -p turbo-ferret-fontgen -- resources/DejaVuSans.ttf --sizes 14,21,28 --out crates/turbo-ferret/src/font/default/dejavu_sans   # regenerate the built-in font
 ```
@@ -62,7 +64,8 @@ cargo run -p turbo-ferret-fontgen -- resources/DejaVuSans.ttf --sizes 14,21,28 -
   core only). Float math comes from `turbo_ferret::math`, not `std` or `libm`.
 - **Dependencies:** the owner wants as few as possible. Prefer a small own
   implementation; if a dependency is really needed, make it optional and say so.
-  Dev-dependencies and the tools are less strict (`png`, `fontdue =0.9.3`).
+  Dev-dependencies and the tools are less strict (`png`, `fontdue =0.9.3`,
+  `ttf-parser =0.25.1`).
 - **Rust:** edition 2024, MSRV 1.86 (no let-chains). `rustfmt.toml`: width 120.
 - **Credit and licence:** ported code cites its origin in a comment,
   `// TB: file Function`. Keep the notices (`NOTICE`, zlib). Turbo Ferret is not

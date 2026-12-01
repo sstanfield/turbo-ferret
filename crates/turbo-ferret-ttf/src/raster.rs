@@ -96,6 +96,36 @@ impl Raster {
         self.pen = (x, y);
     }
 
+    /// A cubic Bézier from the pen through the control points `c1` and `c2` to
+    /// `(x, y)`, drawn as lines, as finely as [`quad_to`](Self::quad_to) draws
+    /// quadratics (so CFF and TrueType glyphs come out the same weight).
+    pub fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) {
+        let p0 = self.pen;
+        // Cut into n equal parameter steps, each piece of a cubic leaves its chord
+        // by at most 3/4 of the larger second difference of its control points over
+        // n squared (Wang's formula; for a quadratic it gives the bound `quad_to`
+        // uses).
+        let (ax, ay) = (p0.0 - 2.0 * c1x + c2x, p0.1 - 2.0 * c1y + c2y);
+        let (bx, by) = (c1x - 2.0 * c2x + x, c1y - 2.0 * c2y + y);
+        let bend = sqrt((ax * ax + ay * ay).max(bx * bx + by * by)) * 0.75;
+        let n = if bend.is_finite() && bend > CURVE_TOLERANCE {
+            (ceil(sqrt(bend / CURVE_TOLERANCE)) as u32).clamp(2, MAX_CURVE_STEPS)
+        } else {
+            1
+        };
+        let mut prev = p0;
+        for i in 1..n {
+            let t = i as f32 / n as f32;
+            let u = 1.0 - t;
+            let (w0, w1, w2, w3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+            let p = (w0 * p0.0 + w1 * c1x + w2 * c2x + w3 * x, w0 * p0.1 + w1 * c1y + w2 * c2y + w3 * y);
+            self.edge(prev, p);
+            prev = p;
+        }
+        self.edge(prev, (x, y));
+        self.pen = (x, y);
+    }
+
     /// Close the contour with a line back to where it began.
     pub fn close(&mut self) {
         if self.pen != self.start {

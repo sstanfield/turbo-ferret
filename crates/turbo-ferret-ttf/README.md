@@ -1,6 +1,6 @@
 # turbo-ferret-ttf
 
-TrueType fonts for [Turbo Ferret](../../README.md), a Rust port of Turbo Badger by
+TrueType and OpenType fonts for [Turbo Ferret](../../README.md), a Rust port of Turbo Badger by
 Emil Segerås (<https://github.com/fruxo/turbobadger>). It is not the original
 software, and it is not endorsed by its author.
 
@@ -13,16 +13,18 @@ ui.add_font("DejaVu", "DejaVuSans.ttf");
 ui.create_font_face(FontDesc::new(tbid!("DejaVu"), 14));
 ```
 
-Supported: TrueType outlines (`glyf`, simple and composite glyphs), Unicode
+Supported: TrueType outlines (`glyf`, simple and composite glyphs), PostScript
+outlines (`.otf` with a `CFF ` table, CID-keyed fonts included), Unicode
 character maps of formats 4 and 12, any font of a `.ttc` collection
 (`Font::parse_index`; the backend opens the first).
 
-Not supported: PostScript outlines (`.otf` with `CFF `), hinting, kerning, shaping,
+Not supported: `CFF2` outlines, hinting, kerning, shaping,
 variable-font axes, color glyphs. Turbo Badger's TrueType backends did not kern or
 shape either.
 
 An app that should not carry a rasterizer can turn its fonts into bitmaps ahead of
 time with `turbo-ferret-fontgen` and ship those.
 
-The tests compare the output with `fontdue` (a dev-dependency only) and with
-16x supersampling, and check that damaged files never panic.
+The tests compare the output with `fontdue` and `ttf-parser` (dev-dependencies
+only) and with 16x supersampling, and check that damaged files never panic
+(`fuzz/` has a cargo-fuzz target).
