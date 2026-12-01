@@ -56,6 +56,22 @@ the tree that arranges nodes marked for it and calls `on_process`.
 | `widgets/` | every built-in widget; `mod.rs` registers them |
 | `debug.rs` | feature `debug`: overlays, the debug window, id names |
 
+### The TrueType crate (`crates/turbo-ferret-ttf/src`)
+
+| Module | Holds |
+|---|---|
+| `font.rs` | `Font`: table directory, `.ttc` collections, `cmap`, `hmtx`, TrueType `glyf` outlines, `OutlineSink` (with `cubic_to`), the cubic-to-quadratic `Pen`, `BoundsSink` |
+| `cff.rs` | PostScript outlines: the `CFF ` table (INDEX, DICT, CID-keyed FDSelect) and the Type 2 charstring interpreter |
+| `color.rs` | Color glyphs: `sbix`, `CBLC`/`CBDT` (PNG), `COLR` v0 with `CPAL`; `ColorGlyph`, `resize_rgba` |
+| `info.rs` | `OS/2`, `post`, `name` |
+| `raster.rs` | `Raster` (signed-area coverage, `quad_to`, `cubic_to`), `PixelSink` |
+| `lib.rs` | `TtfBackend` and `TtfFace` (the core's `FontBackend`/`GlyphSource`; color images in place of outlines) |
+
+Fonts are untrusted: every read is bounds checked and every loop has a limit.
+Test fonts are in `tests/fonts` (each with its licence and how it was made);
+`ttf-parser` is the oracle for CFF outlines, `fontdue` for the rasterizer, and
+`fuzz/` holds a cargo-fuzz target.
+
 ## 3. The model, in the detail that matters
 
 ### Nodes and behaviours

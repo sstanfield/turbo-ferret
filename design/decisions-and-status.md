@@ -1,6 +1,6 @@
 # Turbo Ferret (Rust port of Turbo Badger): Decisions and Status
 
-*Hand-off notes so that work can resume without re-asking. Last updated 2026-11-17 (M0 to M7 implemented). This file is the record.*
+*Hand-off notes so that work can resume without re-asking. Last updated 2026-12-01 (font work for patter: deviations 60 to 64; second review: 65 to 71). This file is the record.*
 
 ## Where things stand
 
@@ -41,7 +41,7 @@
 
 ## Still open
 
-Nothing blocking. Implementation notes and the deviations made while implementing are in the next section.
+Nothing blocking. Implementation notes and the deviations made while implementing are in the next section. Left from the review of 2026-12-01 (see there): a few cosmetic resource details, the demo's frame counter under the windows, and the miniquad limits in that crate's README.
 
 ## Implementation status (2026-11-17)
 
@@ -174,7 +174,13 @@ Added with M5 (15 to 22), M6 (23 to 31) and M7 (32 to 38):
 
 ### Review (2026-12-01)
 
-After the font work the whole code base was reviewed again by seven independent readers (TrueType crate; core fonts and rendering; tree, dispatch and timing; resources, layout and skin; widgets; text editing; miniquad, PNG and the demo), each confirming its findings with failing tests. The fixes, with their tests in the suite (`tests/review_*_2.rs` and the like), and the deviations they make:
+After the font work (deviations 60 to 64, for patter's `tf-updates.md`) the whole code base was reviewed again by seven independent readers (TrueType crate; core fonts and rendering; tree, dispatch and timing; resources, layout and skin; widgets; text editing; miniquad, PNG and the demo), each confirming its findings with failing tests (five of them read the code as of `a37cb83`, before the font work; their areas had not changed since, except the measuring calls, which the fonts reader covered). They reported about 60 findings; nothing was found in the PNG decoder and inflater, the atlas, or the CFF and TrueType outline readers (checked glyph by glyph against `ttf-parser`). The fixes are below, with their tests in the suite (`tests/review_*_2.rs`, `review_context_lost.rs`, `review_demo01_2.rs`, and regression tests in the TrueType crate's `cff.rs` and `color.rs`). The cargo-fuzz target for fonts ran 1.7 million inputs (30 minutes) without a failure.
+
+Not fixed, on purpose:
+- `Visibility` from a resource with an unknown name becomes `visible` (TB left it unchanged), a skin condition with a float value hashes the number, and condition strings are unescaped twice: cosmetic, and unconfirmed by tests.
+- `SectionHeader` does not forward `measure_content` to its button (the dropdown now does); its header has no extra children in practice.
+- The demo's frame counter is under the windows (71).
+- miniquad limits that this crate cannot fix (the crate's README): textures larger than the GPU allows, Metal scissors with a viewport other than the window, the web's paste timing.
 
 65. **Resources and skin:**
     - Resolving a widget's properties (`Lookup::resolved_properties`) copies at most 10,000 nodes per widget and does not follow a reference into a node it is already resolving: a three-line file that referred back to itself copied 262,000 nodes, a five-line one did not finish.
