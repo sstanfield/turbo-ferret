@@ -78,7 +78,7 @@ impl Raster {
         let p0 = self.pen;
         // A quadratic leaves its chord by at most |p0 - 2c + p1| / 4, and cut into n
         // equal parameter steps each piece leaves its chord by that over n squared.
-        // Pick n so that this stays under a tenth of a pixel.
+        // Pick n so that this stays under `CURVE_TOLERANCE`.
         let (ddx, ddy) = (p0.0 - 2.0 * cx + x, p0.1 - 2.0 * cy + y);
         let bend = sqrt(ddx * ddx + ddy * ddy) * 0.25;
         let n = if bend.is_finite() && bend > CURVE_TOLERANCE {

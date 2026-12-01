@@ -586,3 +586,68 @@ fn damaged_color_tables_do_not_panic() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// From the review of 2026-12-01: work bounds.
+
+#[test]
+fn colr_glyphs_have_a_work_limit() {
+    // 1024 layers of a 2000 x 2000 pixel box took 20 s (release). Now refused, fast.
+    let squares = [(0, 0, 10, 10), (0, 0, 2000, 2000), (0, 0, 10, 10)];
+    let layers: Vec<(u16, u16)> = (0..1024).map(|_| (1u16, 0u16)).collect();
+    let mut data = colr_font(&squares, &[(2, layers)], &[[255, 0, 0, 255]]);
+    let head = data.windows(4).position(|w| w == b"head").unwrap();
+    let at = u32::from_be_bytes(data[head + 8..head + 12].try_into().unwrap()) as usize;
+    data[at + 18..at + 20].copy_from_slice(&16u16.to_be_bytes());
+    let font = Rc::new(Font::parse(data).unwrap());
+    let t = std::time::Instant::now();
+    assert!(font.color_glyph(2, 16).is_none());
+    let mut face = TtfFace::new(font, 16);
+    let _ = face.glyph_metrics('B');
+    assert!(t.elapsed().as_secs() < 5, "{:?}", t.elapsed());
+    // A sensible glyph of the same font draws.
+    let few: Vec<(u16, u16)> = (0..8).map(|_| (1u16, 0u16)).collect();
+    let font =
+        Font::parse(colr_font(&[(0, 0, 10, 10), (0, 0, 500, 500), (0, 0, 10, 10)], &[(2, few)], &[[255, 0, 0, 255]]))
+            .unwrap();
+    assert!(font.color_glyph(2, 64).is_some());
+}
+
+#[test]
+fn cblc_lookups_have_a_work_limit() {
+    // Many strikes sharing one large index subtable array that does not cover the
+    // glyph: each strike scanned the whole array (33 s in a debug build).
+    let (strikes, subtables) = (10_000u32, 60_000u32);
+    let mut cblc = vec![0, 3, 0, 0];
+    push32(&mut cblc, strikes);
+    let array_at = 8 + 48 * strikes;
+    for i in 0..strikes {
+        push32(&mut cblc, array_at);
+        push32(&mut cblc, 8 * subtables);
+        push32(&mut cblc, subtables);
+        push32(&mut cblc, 0);
+        cblc.extend([0u8; 24]);
+        push16(&mut cblc, 1);
+        push16(&mut cblc, 1);
+        let ppem = 1 + (i % 250) as u8;
+        cblc.extend([ppem, ppem, 32, 1]);
+    }
+    for _ in 0..subtables {
+        push16(&mut cblc, 2);
+        push16(&mut cblc, 2);
+        push32(&mut cblc, 0);
+    }
+    let font = Font::parse(sfnt(3, vec![(*b"CBLC", cblc), (*b"CBDT", vec![0, 3, 0, 0])])).unwrap();
+    let t = std::time::Instant::now();
+    assert!(font.color_glyph_png(1, 20).is_none());
+    assert!(t.elapsed().as_secs() < 2, "{:?}", t.elapsed());
+}
+
+#[test]
+#[cfg(not(feature = "png"))]
+fn without_png_a_bitmap_font_claims_no_glyphs() {
+    // The fallback chain must go on to a font that can draw the character.
+    let font = Rc::new(Font::parse(font_file("TFTestEmojiCBDT.ttf")).unwrap());
+    let mut face = TtfFace::new(font, 24);
+    assert!(!GlyphSource::has_glyph(&mut face, EMOJI[0]));
+}

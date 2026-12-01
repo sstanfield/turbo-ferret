@@ -35,7 +35,8 @@ pub trait OutlineSink {
     /// A cubic Bézier from the current point through the control points `c1` and
     /// `c2` to `(x, y)`. Return `true` if the sink drew it. The default returns
     /// `false` without doing anything, and the font then sends the curve as
-    /// quadratics through [`quad_to`](Self::quad_to) instead, within a ten-thousandth
+    /// quadratics through [`quad_to`](Self::quad_to) instead (at most 64 per cubic),
+    /// within a ten-thousandth
     /// of the em of it; so a sink written for TrueType outlines draws CFF ones too.
     fn cubic_to(&mut self, c1x: f32, c1y: f32, c2x: f32, c2y: f32, x: f32, y: f32) -> bool {
         let _ = (c1x, c1y, c2x, c2y, x, y);
@@ -114,9 +115,9 @@ struct Cmap {
 }
 
 /// A parsed font: TrueType outlines (a `glyf` table) or PostScript ones (a `CFF `
-/// table, sfnt version `OTTO`). `CFF2` fonts, bitmap-only fonts and variable-font
-/// variations are not supported: the first two fail to parse, the last renders the
-/// default instance.
+/// table, sfnt version `OTTO`), or none at all in a font of color bitmaps (see
+/// [`has_outlines`](Self::has_outlines)). `CFF2` fonts fail to parse; variable fonts
+/// render their default instance.
 #[derive(Clone, Debug)]
 pub struct Font {
     data: Vec<u8>,
@@ -204,8 +205,9 @@ impl Font {
     }
 
     /// Parse font `index` of a `.ttc` collection (index 0 for a single font). `None`
-    /// if there is no such font, it has neither `glyf` nor `CFF ` outlines (a `CFF2`
-    /// font, for one), or a required table is missing or malformed. The whole file is
+    /// if there is no such font, it has neither `glyf` nor `CFF ` outlines nor color
+    /// bitmaps (`sbix`, `CBDT`) (a `CFF2` font, for one), or a required table is
+    /// missing or malformed. The whole file is
     /// kept: table offsets in a collection are from the start of the file.
     pub fn parse_index(data: Vec<u8>, index: usize) -> Option<Font> {
         let d = &data[..];
@@ -783,7 +785,7 @@ pub(crate) struct Pen<'s> {
 }
 
 /// Most quadratics one cubic is cut into.
-const MAX_QUADS_PER_CUBIC: u32 = 16;
+const MAX_QUADS_PER_CUBIC: u32 = 64;
 
 impl<'s> Pen<'s> {
     pub(crate) fn new(sink: &'s mut dyn OutlineSink, tolerance: f32) -> Pen<'s> {

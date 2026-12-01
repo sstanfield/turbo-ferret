@@ -600,8 +600,19 @@ fn build_cff(spec: &CffSpec) -> Vec<u8> {
 /// An OpenType font (`OTTO`) around a CFF table, 1000 units per em, every glyph
 /// 600 units wide, `A` mapped to glyph 1 and on.
 fn build_otf_with(cff: Vec<u8>, num_glyphs: u16, cff_tag: &[u8; 4]) -> Vec<u8> {
+    build_otf_tables(cff, num_glyphs, cff_tag, 1000, vec![])
+}
+
+/// As `build_otf_with`, with another number of units per em and more tables.
+fn build_otf_tables(
+    cff: Vec<u8>,
+    num_glyphs: u16,
+    cff_tag: &[u8; 4],
+    upem: u16,
+    extra: Vec<([u8; 4], Vec<u8>)>,
+) -> Vec<u8> {
     let mut head = vec![0u8; 54];
-    head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+    head[18..20].copy_from_slice(&upem.to_be_bytes());
     let mut maxp = vec![0u8; 6];
     maxp[0..4].copy_from_slice(&0x0000_5000u32.to_be_bytes());
     maxp[4..6].copy_from_slice(&num_glyphs.to_be_bytes());
@@ -615,15 +626,17 @@ fn build_otf_with(cff: Vec<u8>, num_glyphs: u16, cff_tag: &[u8; 4]) -> Vec<u8> {
         push16(&mut hmtx, 600);
         push16(&mut hmtx, 0);
     }
-    let tables: [(&[u8; 4], Vec<u8>); 5] =
-        [(cff_tag, cff), (b"head", head), (b"hhea", hhea), (b"hmtx", hmtx), (b"maxp", maxp)];
+    let mut tables: Vec<([u8; 4], Vec<u8>)> =
+        vec![(*cff_tag, cff), (*b"head", head), (*b"hhea", hhea), (*b"hmtx", hmtx), (*b"maxp", maxp)];
+    tables.extend(extra);
+    tables.sort_by(|a, b| a.0.cmp(&b.0));
     let mut out = vec![];
     out.extend_from_slice(b"OTTO");
     push16(&mut out, tables.len() as u16);
     out.extend_from_slice(&[0; 6]);
     let mut offset = 12 + 16 * tables.len();
     for (tag, data) in &tables {
-        out.extend_from_slice(*tag);
+        out.extend_from_slice(tag);
         push32(&mut out, 0);
         push32(&mut out, offset as u32);
         push32(&mut out, data.len() as u32);
@@ -957,5 +970,70 @@ fn damaged_cff_fonts_do_not_panic() {
             }
             exercise(bad);
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// From the review of 2026-12-01.
+
+#[test]
+fn dotsection_is_ignored() {
+    // Deprecated, "to be ignored" (TN #5177); fonts converted from Type 1 have it.
+    let with = one_glyph("0 0 rmoveto 100 hlineto hex:0c00 100 vlineto -100 hlineto endchar");
+    let without = one_glyph("0 0 rmoveto 100 hlineto 100 vlineto -100 hlineto endchar");
+    let (a, b) = (Font::parse(build_otf(&with)).unwrap(), Font::parse(build_otf(&without)).unwrap());
+    assert_eq!(ours(&a, 1), ours(&b, 1));
+}
+
+#[test]
+fn quadratics_keep_their_tolerance_for_strongly_bent_cubics() {
+    // At 1000 units per em the quadratics stay within 0.1 units of the cubic.
+    let spec = one_glyph("0 0 rmoveto 0 3000 1000 -6000 0 3000 rrcurveto endchar");
+    let font = Font::parse(build_otf(&spec)).unwrap();
+    let (_, cubics) = ours(&font, 1);
+    let mut r = Record { quads_only: true, ..Default::default() };
+    font.outline(1, &mut r);
+    let mut dense = vec![];
+    sample(&cubics, |x, y| dense.push((x, y)));
+    let mut worst = 0.0f32;
+    sample(&r.segs, |x, y| {
+        let d = dense.windows(2).map(|w| segment_distance(w[0], w[1], (x, y))).fold(f32::MAX, f32::min);
+        worst = worst.max(d);
+    });
+    assert!(worst <= 0.1 * 1.5, "quadratics stray {worst} units");
+}
+
+#[test]
+fn colr_glyphs_with_wild_coordinates_are_refused() {
+    // Moves that add up to about 2^21 units, at 16 units per em and 16384 ppem:
+    // the box's top is beyond what an i32 pixel holds.
+    let mut code = String::new();
+    for _ in 0..64 {
+        code.push_str("0 32767 rmoveto ");
+    }
+    code.push_str("0 63 rmoveto 1 0 rlineto 0 f:1.5 rlineto -1 0 rlineto endchar");
+    let cff = build_cff(&CffSpec { glyphs: vec![cs("endchar"), cs(&code), cs("endchar")], ..Default::default() });
+    let mut colr = vec![];
+    for v in [0u16, 1] {
+        push16(&mut colr, v);
+    }
+    push32(&mut colr, 14);
+    push32(&mut colr, 20);
+    push16(&mut colr, 1);
+    for v in [2u16, 0, 1, 1, 0] {
+        push16(&mut colr, v);
+    }
+    let mut cpal = vec![];
+    for v in [0u16, 1, 1, 1] {
+        push16(&mut cpal, v);
+    }
+    push32(&mut cpal, 14);
+    push16(&mut cpal, 0);
+    cpal.extend([0, 0, 255, 255]);
+    let data = build_otf_tables(cff, 3, b"CFF ", 16, vec![(*b"COLR", colr), (*b"CPAL", cpal)]);
+    let font = Font::parse(data).unwrap();
+    assert!(font.has_color_glyphs());
+    if let Some(g) = font.color_glyph(2, 16384) {
+        assert!(g.top > i32::MIN / 2 && g.top < i32::MAX / 2, "top {}", g.top);
     }
 }

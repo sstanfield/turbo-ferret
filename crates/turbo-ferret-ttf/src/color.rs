@@ -20,8 +20,18 @@ use crate::raster::Raster;
 /// The largest side of a color glyph rendered from layers, in pixels.
 const MAX_LAYERED_SIDE: i32 = 2048;
 
-/// Most layers drawn for one `COLR` glyph.
-const MAX_LAYERS: u16 = 1024;
+/// Most layers drawn for one `COLR` glyph (real fonts use a few dozen).
+const MAX_LAYERS: u16 = 256;
+
+/// Most pixel steps (layers times the box's area) one `COLR` glyph may take: each
+/// layer is rasterized and composited over the whole box.
+const MAX_LAYERED_WORK: u64 = 32 << 20;
+
+/// Most `CBLC` index subtable records looked at for one glyph, over all strikes.
+const MAX_CBLC_RECORDS: usize = 1 << 16;
+
+/// Most strikes looked at in an `sbix` or `CBLC` table (real fonts have about ten).
+const MAX_STRIKES: usize = 1024;
 
 /// A color glyph as an image: premultiplied RGBA8, row by row, and where it goes.
 /// Bitmap glyphs come at the size of the strike they were drawn for (`ppem`); the
@@ -169,7 +179,7 @@ impl Font {
         }
         // The strikes that have an image for the glyph, best first.
         let mut best: Option<((u8, u16), PngGlyph)> = None;
-        for i in 0..count {
+        for i in 0..count.min(MAX_STRIKES) {
             let strike = u32_at(s, 8 + i * 4)? as usize;
             let Some(ppem) = u16_at(s, strike).filter(|&p| p > 0) else { continue };
             let rank = strike_rank(ppem, want);
@@ -191,7 +201,8 @@ impl Font {
             return None;
         }
         let mut best: Option<((u8, u16), PngGlyph)> = None;
-        for i in 0..count {
+        let mut records = MAX_CBLC_RECORDS;
+        for i in 0..count.min(MAX_STRIKES) {
             let size = 8 + i * 48;
             let (first, last) = (u16_at(l, size + 40)?, u16_at(l, size + 42)?);
             let ppem = u16::from(u8_at(l, size + 45)?);
@@ -202,7 +213,7 @@ impl Font {
             if best.as_ref().is_some_and(|(r, _)| *r <= rank) {
                 continue;
             }
-            if let Some(p) = cbdt_image(l, d, size, glyph, ppem) {
+            if let Some(p) = cbdt_image(l, d, size, glyph, ppem, &mut records) {
                 best = Some((rank, p));
             }
         }
@@ -252,11 +263,20 @@ impl Font {
             self.outline(layer(i)?.0, &mut bounds);
         }
         let (x_min, y_min, x_max, y_max) = bounds.get()?;
+        // Edges far outside any sensible image (from wild coordinates) would
+        // saturate in the casts below.
+        let sane = |v: f32| v.is_finite() && v.abs() < 1e9;
+        if ![x_min, y_min, x_max, y_max].iter().all(|&v| sane(v * scale)) {
+            return None;
+        }
         let x0 = floor(x_min * scale) as i32;
         let y0 = floor(-y_max * scale) as i32;
         let (w, h) =
             ((ceil(x_max * scale) as i32).saturating_sub(x0), (ceil(-y_min * scale) as i32).saturating_sub(y0));
         if w <= 0 || h <= 0 || w > MAX_LAYERED_SIDE || h > MAX_LAYERED_SIDE {
+            return None;
+        }
+        if u64::from(count) * w as u64 * h as u64 > MAX_LAYERED_WORK {
             return None;
         }
 
@@ -277,7 +297,8 @@ impl Font {
                 }
                 let at = records_at.checked_add((usize::from(palette_first) + usize::from(index)) * 4)?;
                 // Stored blue, green, red, alpha.
-                [u8_at(p, at + 2)?, u8_at(p, at + 1)?, u8_at(p, at)?, u8_at(p, at + 3)?]
+                let [b, g, r, a] = u32_at(p, at)?.to_be_bytes();
+                [r, g, b, a]
             };
             raster.reset(w as usize, h as usize);
             let mut sink = crate::raster::PixelSink::new(&mut raster, scale, x0 as f32, y0 as f32);
@@ -329,7 +350,15 @@ fn sbix_image(s: &[u8], strike: usize, glyph: u16, ppem: u16, num_glyphs: u16, d
 }
 
 /// The image of `glyph` in the `CBLC` strike whose BitmapSize record is at `size`.
-fn cbdt_image<'a>(l: &[u8], d: &'a [u8], size: usize, glyph: u16, ppem: u16) -> Option<PngGlyph<'a>> {
+/// `records` is what is left of the budget for index subtable records.
+fn cbdt_image<'a>(
+    l: &[u8],
+    d: &'a [u8],
+    size: usize,
+    glyph: u16,
+    ppem: u16,
+    records: &mut usize,
+) -> Option<PngGlyph<'a>> {
     let array = u32_at(l, size)? as usize;
     let subtables = u32_at(l, size + 8)? as usize;
     if subtables > l.len() / 8 {
@@ -338,6 +367,7 @@ fn cbdt_image<'a>(l: &[u8], d: &'a [u8], size: usize, glyph: u16, ppem: u16) -> 
     // The index subtable that covers the glyph.
     let mut found = None;
     for i in 0..subtables {
+        *records = records.checked_sub(1)?;
         let rec = array.checked_add(i * 8)?;
         let (first, last) = (u16_at(l, rec)?, u16_at(l, rec + 2)?);
         if first <= glyph && glyph <= last {

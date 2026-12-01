@@ -707,9 +707,10 @@ impl Charstring<'_, '_, '_> {
         d
     }
 
-    /// The two-byte operators: the flex forms, each drawn as two curves. Other
-    /// two-byte operators (the arithmetic and storage operators of Type 2, which
-    /// fonts hardly use) are refused.
+    /// The two-byte operators: the flex forms, each drawn as two curves, and the
+    /// deprecated `dotsection`, which does nothing. Other two-byte operators (the
+    /// arithmetic and storage operators of Type 2, which fonts hardly use) are
+    /// refused.
     fn flex(&mut self, b1: u8) -> Option<()> {
         let s = &self.stack;
         match (b1, self.sp) {
@@ -736,6 +737,8 @@ impl Charstring<'_, '_, '_> {
             // flex1: dx1 dy1 dx2 dy2 dx3 dy3 dx4 dy4 dx5 dy5 d6. The last point
             // moves by d6 along the axis the curve went further on, and comes back
             // to the start's level on the other.
+            // dotsection: deprecated, and to be ignored (TN #5177, appendix B).
+            (0, _) => Some(()),
             (37, 11) => {
                 let dx = s[0] + s[2] + s[4] + s[6] + s[8];
                 let dy = s[1] + s[3] + s[5] + s[7] + s[9];

@@ -185,6 +185,14 @@ After the font work the whole code base was reviewed again by seven independent 
     - Loading a skin again starts from an empty skin (the state lists of elements were appended to on every load, so children and overlays painted once per load).
     - `mm` converts at `Config::dpi` before a skin is loaded and with a skin that has no `description` (it used 96).
 
+66. **TrueType crate:**
+    - A `COLR` glyph has a work limit: at most 256 layers, and layers times box area at most 32M pixel steps (1024 layers over a 2000 x 2000 box took 20 s); boxes whose edges are beyond 10^9 pixels are refused (they saturated the casts and overflowed a negation).
+    - `CBLC` lookups look at no more than 1024 strikes and 65,536 index subtable records per glyph (strikes sharing one large array made it quadratic), `sbix` at 1024 strikes.
+    - `dotsection` (`12 0`, deprecated) is ignored as TN #5177 says, instead of ending the glyph.
+    - The quadratic fallback for cubics splits into up to 64 pieces (16 did not keep the stated tolerance on strongly bent curves).
+    - `TtfFace::has_glyph` is false for a glyph of a font without outlines that has nothing to draw (a bitmap font without the `png` feature), so fallback goes on to the next font.
+    - Palette colors are read with one bounds-checked read (an addition before the check could overflow on 32-bit targets); doc fixes.
+
 ### Review (2026-11-17)
 
 After M8 the whole code base was reviewed by six independent readers, one per area (core tree and dispatch; resources, layout and skin; rendering and backends; widgets; text editing; the M8 code), each asked to confirm its findings with failing tests. They reported 65 findings; all but the ones listed below are fixed, and their tests are in the suite (`tests/review_*.rs` in the core, `tests/review.rs` in the TrueType crate and the font tool, `tests/input_quirks.rs` in the miniquad crate), including a re-entrancy fuzzer for the core and a randomized test of `StyleEdit` against a plain `String`. Nothing was found in the renderer, painter, atlas, glyph cache or software renderer.

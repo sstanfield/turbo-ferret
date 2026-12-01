@@ -236,9 +236,11 @@ impl GlyphSource for TtfFace {
         Some(self.lookup(c).1)
     }
 
-    /// Characters the font lacks draw its missing glyph, which does not count.
+    /// Characters the font lacks draw its missing glyph, which does not count; nor
+    /// does a glyph of a font without outlines that has no color image to draw (a
+    /// bitmap font built without the `png` feature).
     fn has_glyph(&mut self, c: char) -> bool {
-        TtfFace::has_glyph(self, c)
+        TtfFace::has_glyph(self, c) && (self.font.has_outlines() || self.lookup(c).1.w > 0)
     }
 
     // TB: STBFontRenderer::RenderGlyph
