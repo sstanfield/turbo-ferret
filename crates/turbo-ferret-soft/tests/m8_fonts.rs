@@ -202,3 +202,44 @@ fn color_glyphs_golden() {
     ui.paint(&mut r);
     assert_golden("color_glyphs", &r);
 }
+
+/// Fallback fonts: DejaVu Sans, with a CJK font (CFF outlines) and an emoji font
+/// (CBDT bitmaps) for the characters it lacks, in widgets of the default skin. The
+/// heart (U+2764) is DejaVu Sans's own, white: the font comes first.
+#[test]
+fn fallback_fonts_golden() {
+    let root_dir = format!("{}/../..", env!("CARGO_MANIFEST_DIR"));
+    let size = Size::new(360, 120);
+    let mut ui = Ui::new(Config::default(), Services::with_loader(FsLoader::new(root_dir)));
+    ui.services_mut().log = None;
+    ui.load_skin("resources/default_skin/skin.tb.txt", None).unwrap();
+    ui.fonts_mut().add_backend(Box::new(TtfBackend::new()));
+    let fonts = "crates/turbo-ferret-ttf/tests/fonts";
+    let text = ui.add_font("Text", "resources/DejaVuSans.ttf");
+    let cjk = ui.add_font("Cjk", &format!("{fonts}/TFTestCJK.otf"));
+    let emoji = ui.add_font("Emoji", &format!("{fonts}/TFTestEmojiCBDT.ttf"));
+    assert!(ui.set_default_font(FontDesc::new(text, 14)));
+    assert!(ui.create_font_face(FontDesc::new(text, 24)));
+    assert!(ui.add_font_fallback(text, cjk));
+    assert!(ui.add_font_fallback(text, emoji));
+    for s in [14, 24] {
+        assert!(ui.fonts().has_face(FontDesc::new(cjk, s)) && ui.fonts().has_face(FontDesc::new(emoji, s)));
+    }
+    // The line height stays DejaVu Sans's.
+    assert_eq!(ui.font_height(FontDesc::new(text, 14)), 16);
+
+    let src = "TBLayout: axis: y, distribution: gravity, position: left\n\
+               \tTBTextField: text: \"Fallback: 日本語 and \u{1F600}\u{2764}\"\n\t\tfont: size: 24\n\
+               \tTBButton: text: \"OK \u{1F44D} 中文\"\n\
+               \tTBEditField: text: \"Edit: 世界 \u{1F980} crab\", gravity: left right\n";
+    ui.set_viewport(size);
+    let root = ui.root();
+    let ids = ui.inflate(root, src).unwrap();
+    ui.set_rect(ids[0], Rect::new(8, 6, 344, 108));
+    ui.update();
+
+    let mut r = SoftRenderer::new(size);
+    r.clear(BG);
+    ui.paint(&mut r);
+    assert_golden("fallback_fonts", &r);
+}

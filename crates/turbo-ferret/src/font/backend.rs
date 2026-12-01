@@ -49,6 +49,14 @@ pub trait GlyphSource {
     /// should be cheap. TB: TBFontRenderer::GetGlyphMetrics
     fn glyph_metrics(&mut self, c: char) -> Option<GlyphMetrics>;
 
+    /// True if the font has a glyph of its own for `c`, as opposed to a stand-in
+    /// for missing characters (a box, `?`). Fallback fonts are asked for the
+    /// characters their font lacks (see [`FontManager::add_fallback`](super::FontManager::add_fallback)).
+    /// The default: whether [`glyph_metrics`](Self::glyph_metrics) has any.
+    fn has_glyph(&mut self, c: char) -> bool {
+        self.glyph_metrics(c).is_some()
+    }
+
     /// Render `c` into `out` (cleared by the caller). `false` means there is nothing to
     /// draw (for example a space). The image must match the size in
     /// [`glyph_metrics`](Self::glyph_metrics). TB: TBFontRenderer::RenderGlyph

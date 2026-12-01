@@ -285,6 +285,12 @@ impl GlyphSource for TbbfFont {
     }
 
     // TB: tb_font_renderer_tbbf.cpp TBBFRenderer::RenderGlyph
+    /// A space is always there (its advance is given); other characters only if
+    /// they are in the font, not drawn as `?`.
+    fn has_glyph(&mut self, c: char) -> bool {
+        c == ' ' || TbbfFont::has_glyph(self, c)
+    }
+
     fn rasterize(&mut self, c: char, out: &mut GlyphImage) -> bool {
         if c == ' ' && !self.glyphs.contains_key(&' ') {
             return false;

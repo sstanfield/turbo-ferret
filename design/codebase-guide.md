@@ -49,7 +49,7 @@ the tree that arranges nodes marked for it and calls `on_process`.
 | `skin/` | skin loading, conditions, 9-slice painting |
 | `render/` | `Renderer` trait, `Painter`, `Atlas` |
 | `paint.rs` | the paint walk and `PaintCtx` |
-| `font/` | `FontManager`, glyph cache, bitmap fonts (`tbbf.rs`), blur (`effect.rs`), the built-in font (`default_font.rs`, `default/`) |
+| `font/` | `FontManager` (also fallback fonts: `add_fallback`, measuring with `string_width`), glyph cache, bitmap fonts (`tbbf.rs`), blur (`effect.rs`), the built-in font (`default_font.rs`, `default/`) |
 | `image/` | PNG decoder (`png.rs`, `inflate.rs`) |
 | `images.rs` | `ImageManager`, `ImageHandle` |
 | `edit/` | `StyleEdit`: the text model behind `EditField` |
@@ -202,6 +202,10 @@ tool disagree.
 - **Generic functions that recurse into `call_hook`.** `call_hook` is generic
   over its closure; calling it from inside itself with a new closure does not
   compile. Post-hook work lives in the non-generic `after_hook`.
+- **Measuring through the face.** `fonts.face(desc).string_width(..)` measures
+  with that face alone; text in widgets is measured with
+  `FontManager::string_width` (via `ui.text_width`, `PaintCtx::text_width`), which
+  also asks the font's fallbacks. Use those.
 - **Feature unification.** The demo turns on the core's `debug` feature, so
   `cargo test --workspace` never tests the core without it. Run the core alone
   too (the commands in `CLAUDE.md`).

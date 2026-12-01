@@ -231,6 +231,11 @@ impl GlyphSource for TtfFace {
         Some(self.lookup(c).1)
     }
 
+    /// Characters the font lacks draw its missing glyph, which does not count.
+    fn has_glyph(&mut self, c: char) -> bool {
+        TtfFace::has_glyph(self, c)
+    }
+
     // TB: STBFontRenderer::RenderGlyph
     fn rasterize(&mut self, c: char, out: &mut GlyphImage) -> bool {
         let (glyph, m) = self.lookup(c);

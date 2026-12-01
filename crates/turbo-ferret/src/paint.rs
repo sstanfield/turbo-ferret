@@ -74,7 +74,7 @@ impl<'a, 'r> PaintCtx<'a, 'r> {
 
     /// Width of `text` in a specific font.
     pub fn text_width_with(&self, font: FontDesc, text: &str) -> i32 {
-        self.fonts.face(font).string_width(text)
+        self.fonts.string_width(font, text)
     }
 
     /// Text color from the skin element, else inherited.
@@ -177,7 +177,7 @@ impl<'a, 'r> PaintCtx<'a, 'r> {
 
     /// Width of `text` in this widget's font.
     pub fn text_width(&self, text: &str) -> i32 {
-        self.fonts.face(self.font).string_width(text)
+        self.fonts.string_width(self.font, text)
     }
 
     /// Line height of this widget's font.

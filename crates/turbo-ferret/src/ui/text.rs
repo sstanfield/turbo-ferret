@@ -11,9 +11,9 @@ use super::Ui;
 use super::node::NodeFlags;
 
 impl Ui {
-    /// Width of `text` in `font`. TB: TBFontFace::GetStringWidth
+    /// Width of `text` in `font`, with its fallback fonts. TB: TBFontFace::GetStringWidth
     pub fn text_width(&self, font: FontDesc, text: &str) -> i32 {
-        self.fonts.face(font).string_width(text)
+        self.fonts.string_width(font, text)
     }
 
     /// Line height of `font`. TB: TBFontFace::GetHeight
@@ -34,10 +34,25 @@ impl Ui {
         self.fonts.add_font(name, path)
     }
 
-    /// Load a face (font + size) through the services. TB: CreateFontFace
+    /// Load a face (font + size) through the services, and the faces of its
+    /// fallback fonts at that size. TB: CreateFontFace
     pub fn create_font_face(&mut self, desc: FontDesc) -> bool {
         let mut cx = LoadCtx::new(&mut *self.services.loader, &mut *self.services.images);
         self.fonts.create_face(desc, &mut cx)
+    }
+
+    /// Draw the characters `font` lacks with `fallback`, after the fallbacks added
+    /// before it (see [`FontManager::add_fallback`]). Faces of `fallback` are created
+    /// at every size `font` has one, and text is measured again. False if nothing
+    /// was added (the same font, the box font, or already in the list).
+    pub fn add_font_fallback(&mut self, font: TbId, fallback: TbId) -> bool {
+        let mut cx = LoadCtx::new(&mut *self.services.loader, &mut *self.services.images);
+        let added = self.fonts.add_fallback(font, fallback, &mut cx);
+        if added {
+            let root = self.root();
+            self.invoke_font_changed(root);
+        }
+        added
     }
 
     /// Create the face and make it the default for widgets without a font.

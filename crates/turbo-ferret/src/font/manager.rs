@@ -169,7 +169,8 @@ impl FontFace {
     }
 
     /// Width of `text` in pixels: the sum of the advances (no kerning). Characters
-    /// the font lacks add nothing (TBBF fonts measure them as `?`).
+    /// the font lacks add nothing (TBBF fonts measure them as `?`). This face alone:
+    /// [`FontManager::string_width`] also measures with the font's fallbacks.
     /// TB: TBFontFace::GetStringWidth
     pub fn string_width(&self, text: &str) -> i32 {
         let chars = text.chars().filter(|&c| c != SKIPPED);
@@ -198,6 +199,8 @@ pub struct FontManager {
     boxes: FontFace,
     cache: GlyphCache,
     default: FontDesc,
+    /// Per font, the fonts that draw the characters it lacks, in order.
+    fallbacks: BTreeMap<TbId, Vec<TbId>>,
 }
 
 impl fmt::Debug for FontManager {
@@ -208,6 +211,7 @@ impl fmt::Debug for FontManager {
             .field("faces", &self.faces.keys())
             .field("cache", &self.cache)
             .field("default", &self.default)
+            .field("fallbacks", &self.fallbacks)
             .finish_non_exhaustive()
     }
 }
@@ -235,6 +239,7 @@ impl FontManager {
             boxes: FontFace::boxes(BOX_FONT),
             cache: GlyphCache::new(page_size, max_pages),
             default: BOX_FONT,
+            fallbacks: BTreeMap::new(),
         }
     }
 
@@ -271,8 +276,87 @@ impl FontManager {
     /// registered path is resolved against `cx.path` (use `""` for paths relative to
     /// the loader's root), loaded through `cx.loader`, and offered to each backend in
     /// order. Font id 0 creates a box font of that size. True if the face exists
-    /// afterwards (it is not reloaded if it already did). TB: TBFontManager::CreateFontFace
+    /// afterwards (it is not reloaded if it already did). The faces of the font's
+    /// fallbacks at the same size are created too (whether that works does not change
+    /// the result). TB: TBFontManager::CreateFontFace
     pub fn create_face(&mut self, desc: FontDesc, cx: &mut LoadCtx) -> bool {
+        let ok = self.create_one_face(desc, cx);
+        if ok {
+            for fallback in self.fallbacks.get(&desc.id).cloned().unwrap_or_default() {
+                self.create_one_face(FontDesc::new(fallback, desc.size), cx);
+            }
+        }
+        ok
+    }
+
+    /// Draw the characters `font` lacks with `fallback`, tried after the fallbacks
+    /// added before it. A character goes to the first face, of the font and then of
+    /// its fallbacks at the same size, that has a glyph of its own for it
+    /// ([`GlyphSource::has_glyph`]); if none has, the font draws its stand-in. The
+    /// glyph keeps its own face's metrics (so it sits on the same baseline), the line
+    /// height and ascent stay the font's, and the font's effect (blur) applies to it.
+    /// Fallbacks of a fallback are not followed.
+    ///
+    /// Faces of `fallback` are created now at every size `font` has a face, and
+    /// later along with new faces of `font`. Glyphs already rendered for `font` are
+    /// rendered again; text measured before should be measured again
+    /// ([`Ui::add_font_fallback`](crate::Ui::add_font_fallback) does that). False if
+    /// nothing was added: `fallback` is `font`, the box font, or in the list already.
+    pub fn add_fallback(&mut self, font: TbId, fallback: TbId, cx: &mut LoadCtx) -> bool {
+        if fallback == font || fallback.is_none() || font.is_none() {
+            return false;
+        }
+        let list = self.fallbacks.entry(font).or_default();
+        if list.contains(&fallback) {
+            return false;
+        }
+        list.push(fallback);
+        let sizes: Vec<u16> = self.faces.keys().filter(|d| d.id == font).map(|d| d.size).collect();
+        for size in sizes {
+            self.create_one_face(FontDesc::new(fallback, size), cx);
+        }
+        self.forget_glyphs_of(font);
+        true
+    }
+
+    /// The fallbacks of `font`, in the order they are tried.
+    pub fn fallbacks(&self, font: TbId) -> &[TbId] {
+        self.fallbacks.get(&font).map_or(&[], |v| &v[..])
+    }
+
+    /// Remove every fallback of `font`. Glyphs already rendered for it are rendered
+    /// again; text measured before should be measured again.
+    pub fn clear_fallbacks(&mut self, font: TbId) {
+        if self.fallbacks.remove(&font).is_some() {
+            self.forget_glyphs_of(font);
+        }
+    }
+
+    /// Forget the rendered glyphs of every face of `font`.
+    fn forget_glyphs_of(&mut self, font: TbId) {
+        for desc in self.faces.keys().filter(|d| d.id == font) {
+            self.cache.forget_face(*desc);
+        }
+    }
+
+    /// Create one face (not its fallbacks). A new face may fill in for fonts that
+    /// fall back to it: their rendered glyphs are forgotten.
+    fn create_one_face(&mut self, desc: FontDesc, cx: &mut LoadCtx) -> bool {
+        if self.has_face(desc) {
+            return true;
+        }
+        let ok = self.load_face(desc, cx);
+        if ok {
+            let users: Vec<TbId> =
+                self.fallbacks.iter().filter(|(_, list)| list.contains(&desc.id)).map(|(f, _)| *f).collect();
+            for font in users {
+                self.forget_glyphs_of(font);
+            }
+        }
+        ok
+    }
+
+    fn load_face(&mut self, desc: FontDesc, cx: &mut LoadCtx) -> bool {
         if self.has_face(desc) {
             return true;
         }
@@ -316,6 +400,62 @@ impl FontManager {
 
     fn lookup(&self, desc: FontDesc) -> Option<&FontFace> {
         if desc == BOX_FONT { Some(&self.boxes) } else { self.faces.get(&desc) }
+    }
+
+    /// Width of `text` with the face for `desc` (after fallback to the default face),
+    /// the characters it lacks measured with its fallback fonts. TB: TBFontFace::GetStringWidth
+    pub fn string_width(&self, desc: FontDesc, text: &str) -> i32 {
+        let face = self.face(desc);
+        let key = face.desc;
+        if face.is_box_font() || !self.fallbacks.contains_key(&key.id) {
+            return face.string_width(text);
+        }
+        text.chars()
+            .filter(|&c| c != SKIPPED)
+            .filter_map(|c| self.lookup(resolve(&self.faces, &self.fallbacks, key, c))?.glyph_metrics(c))
+            .fold(0, |w, m| w.saturating_add(m.advance))
+    }
+
+    /// Metrics of `c` with the face for `desc` (after fallback to the default face),
+    /// from the fallback font that draws it if the face's font lacks it.
+    pub fn glyph_metrics(&self, desc: FontDesc, c: char) -> Option<GlyphMetrics> {
+        let key = self.face(desc).desc;
+        self.lookup(resolve(&self.faces, &self.fallbacks, key, c))?.glyph_metrics(c)
+    }
+
+    /// Render the glyphs of `text` for the face `key` that are not cached yet, each
+    /// from the face that draws it (the face's own, or a fallback's), with the face's
+    /// effect. Cached under `key`. False if some character has nothing at all.
+    fn render_text(&mut self, key: FontDesc, text: &str) -> bool {
+        let FontManager { faces, cache, fallbacks, .. } = self;
+        let Some(face) = faces.get_mut(&key) else {
+            return true; // the box font
+        };
+        if face.source.is_none() {
+            return true;
+        }
+        // The effect is the face's, also for glyphs from a fallback: lend it out.
+        let mut effect = core::mem::take(&mut face.effect);
+        let mut has_all = true;
+        for c in text.chars().filter(|&c| c != SKIPPED) {
+            let g = match cache.glyph(key, c) {
+                Some(g) => *g,
+                None => {
+                    let from = resolve(faces, fallbacks, key, c);
+                    let Some(Ok(mut src)) =
+                        faces.get(&from).and_then(|f| f.source.as_ref()).map(|s| s.try_borrow_mut())
+                    else {
+                        continue;
+                    };
+                    cache.render(key, c, &mut **src, &mut effect)
+                }
+            };
+            has_all &= g.frag.is_some() || g.metrics != GlyphMetrics::default();
+        }
+        if let Some(face) = faces.get_mut(&key) {
+            face.effect = effect;
+        }
+        has_all
     }
 
     /// Set the font used when a widget sets none. The face is not created here.
@@ -372,21 +512,7 @@ impl FontManager {
     /// TB: TBFontFace::RenderGlyphs
     pub fn render_glyphs(&mut self, desc: FontDesc, text: &str) -> bool {
         let key = self.face(desc).desc;
-        let FontManager { faces, cache, .. } = self;
-        let Some(face) = faces.get_mut(&key) else {
-            return true; // This is the test font
-        };
-        let FontFace { source, effect, .. } = face;
-        let Some(src) = source.as_mut() else {
-            return true; // This is the test font
-        };
-        let src = &mut **src.get_mut();
-        let mut has_all = true;
-        for c in text.chars().filter(|&c| c != SKIPPED) {
-            let g = cache.render(key, c, src, effect);
-            has_all &= g.frag.is_some() || g.metrics != GlyphMetrics::default();
-        }
-        has_all
+        self.render_text(key, text)
     }
 
     /// Draw `text` on one line with the face for `desc` (after fallback). `pos` is the
@@ -416,24 +542,17 @@ impl FontManager {
             }
         }
 
-        let FontManager { faces, boxes, cache, .. } = self;
         // `key` came from `face`, so it is in `faces` unless it is the box font.
-        let face = match faces.get_mut(&key) {
-            Some(face) => face,
-            None => boxes,
-        };
+        let face = self.faces.get(&key).unwrap_or(&self.boxes);
         let metrics = face.metrics;
-        let FontFace { source, effect, .. } = face;
-        let Some(src) = source.as_mut() else {
+        if face.is_box_font() {
             draw_boxes(painter, metrics, pos, color, text);
             return;
-        };
-        let src = &mut **src.get_mut();
+        }
 
         // Rasterize every glyph the string needs, then upload changed pages once.
-        for c in text.chars().filter(|&c| c != SKIPPED) {
-            cache.render(key, c, src, effect);
-        }
+        self.render_text(key, text);
+        let cache = &mut self.cache;
         cache.upload(painter);
 
         let mut x = pos.x;
@@ -473,6 +592,28 @@ impl FontManager {
     pub fn destroy_bitmaps(&mut self, r: &mut dyn Renderer) {
         self.cache.destroy_bitmaps(r);
     }
+}
+
+/// The face that draws `c` for the face `key`: `key` itself if its font has a glyph
+/// of its own for `c`, else the first of its fallback fonts whose face at the same
+/// size has, else `key` (which draws its stand-in).
+fn resolve(
+    faces: &BTreeMap<FontDesc, FontFace>,
+    fallbacks: &BTreeMap<TbId, Vec<TbId>>,
+    key: FontDesc,
+    c: char,
+) -> FontDesc {
+    let Some(list) = fallbacks.get(&key.id) else {
+        return key;
+    };
+    let has = |desc: FontDesc| -> bool {
+        let source = faces.get(&desc).and_then(|f| f.source.as_ref());
+        source.and_then(|s| s.try_borrow_mut().ok()).is_some_and(|mut s| s.has_glyph(c))
+    };
+    if has(key) {
+        return key;
+    }
+    list.iter().map(|&f| FontDesc::new(f, key.size)).find(|&d| has(d)).unwrap_or(key)
 }
 
 /// The box font: a one pixel outline per character, a third of the height wide.
