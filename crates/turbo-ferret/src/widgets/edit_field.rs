@@ -882,8 +882,8 @@ impl Widget for EditField {
             }
             EventKind::Wheel if ev.mods.is_empty() => {
                 let old = self.edit.scroll();
-                let dy = ev.delta.y * cx.config().pixels_per_line;
-                self.with_edit(cx, |e, _| e.set_scroll_pos(old.x, old.y + dy));
+                let dy = ev.delta.y.saturating_mul(cx.config().pixels_per_line);
+                self.with_edit(cx, |e, _| e.set_scroll_pos(old.x, old.y.saturating_add(dy)));
                 self.edit.scroll() != old
             }
             EventKind::PointerDown if own => {

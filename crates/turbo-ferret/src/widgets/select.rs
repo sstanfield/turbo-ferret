@@ -9,7 +9,7 @@ use crate::arena::WidgetId;
 use crate::event::{Event, EventKind, SpecialKey};
 use crate::geom::{Point, Size};
 use crate::id::TbId;
-use crate::layout::size::Gravity;
+use crate::layout::size::{Gravity, PreferredSize, SizeConstraints};
 use crate::layout::stack::{LayoutDistributionPosition, LayoutPosition, LayoutSize};
 use crate::msg::Message;
 use crate::res::ResNode;
@@ -502,6 +502,15 @@ impl SelectDropdown {
     /// Use another source; its first item gets selected.
     /// TB: SetSource + TBSelectDropdown::OnSourceChanged
     pub fn set_source(&mut self, cx: &mut Ctx, source: Option<SourceRef>) {
+        // The same source again keeps the selection, as in TB (and SelectList).
+        let same = match (&self.source, &source) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
         self.source = source;
         self.value = -1;
         let has_items = self.source.as_ref().and_then(|s| s.try_borrow().ok()).is_some_and(|s| s.num_items() > 0);
@@ -580,6 +589,11 @@ impl SelectDropdown {
 impl Widget for SelectDropdown {
     fn type_name(&self) -> &'static str {
         "SelectDropdown"
+    }
+
+    /// As the button measures (it hides an empty text before the first update).
+    fn measure_content(&mut self, cx: &mut Ctx, sc: SizeConstraints) -> PreferredSize {
+        self.button.measure_content(cx, sc)
     }
 
     /// TB: TBSelectDropdown::TBSelectDropdown

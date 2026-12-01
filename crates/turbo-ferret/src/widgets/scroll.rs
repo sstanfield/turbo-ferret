@@ -49,6 +49,10 @@ impl ScrollBar {
     }
 
     fn set_limits_impl(&mut self, cx: &mut Ctx, min: f64, max: f64, visible: f64, emit: bool) {
+        // Limits that are not numbers are ignored (`clamp` would panic on them).
+        if min.is_nan() || max.is_nan() || visible.is_nan() {
+            return;
+        }
         let max = max.max(min);
         let visible = visible.max(0.0);
         if (min, max, visible) == (self.min, self.max, self.visible) {
@@ -83,6 +87,9 @@ impl ScrollBar {
     }
 
     fn set_value_impl(&mut self, cx: &mut Ctx, v: f64, emit: bool) {
+        if v.is_nan() {
+            return; // not a value
+        }
         let v = v.clamp(self.min, self.max);
         if v == self.value {
             return;
@@ -208,7 +215,7 @@ impl Widget for ScrollBar {
             }
             EventKind::Wheel => {
                 let old = self.value;
-                let v = self.value + (ev.delta.y * cx.config().pixels_per_line) as f64;
+                let v = self.value + f64::from(ev.delta.y) * f64::from(cx.config().pixels_per_line);
                 self.set_value_f(cx, v);
                 self.value != old
             }
@@ -249,6 +256,10 @@ impl Slider {
 
     /// TB: TBSlider::SetLimits
     pub fn set_limits(&mut self, cx: &mut Ctx, min: f64, max: f64) {
+        // Limits that are not numbers are ignored (`clamp` would panic on them).
+        if min.is_nan() || max.is_nan() {
+            return;
+        }
         let min = min.min(max);
         if (min, max) == (self.min, self.max) {
             return;
@@ -262,6 +273,9 @@ impl Slider {
 
     /// TB: TBSlider::SetValueDouble
     pub fn set_value_f(&mut self, cx: &mut Ctx, v: f64) {
+        if v.is_nan() {
+            return; // not a value
+        }
         let v = v.clamp(self.min, self.max);
         if v == self.value {
             return;

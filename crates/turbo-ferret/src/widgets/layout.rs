@@ -178,7 +178,7 @@ impl Widget for Layout {
             let old = self.overflow_scroll;
             let d = if self.axis == Axis::X && ev.delta.x != 0 { ev.delta.x } else { ev.delta.y };
             let step = cx.config().pixels_per_line;
-            self.set_overflow_scroll(cx, old + d * step);
+            self.set_overflow_scroll(cx, old.saturating_add(d.saturating_mul(step)));
             return self.overflow_scroll != old;
         }
         false

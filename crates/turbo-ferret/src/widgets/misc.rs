@@ -255,8 +255,8 @@ impl Widget for Resizer {
         if ev.kind == EventKind::PointerMove && cx.captured() == Some(me) {
             let d = ev.pos - cx.pointer_down_pos();
             let mut r = cx.rect(target);
-            r.w = (r.w + d.x).max(50);
-            r.h = (r.h + d.y).max(50);
+            r.w = r.w.saturating_add(d.x).max(50);
+            r.h = r.h.saturating_add(d.y).max(50);
             cx.set_rect(target, r);
             return true;
         }

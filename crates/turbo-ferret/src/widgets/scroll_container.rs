@@ -433,7 +433,8 @@ impl Widget for ScrollContainer {
             EventKind::Wheel if ev.mods.is_empty() => {
                 let step = cx.config().pixels_per_line;
                 let (x, y) = self.bar_values(cx);
-                self.set_bar_values(cx, x + (ev.delta.x * step) as f64, y + (ev.delta.y * step) as f64);
+                let (dx, dy) = (f64::from(ev.delta.x) * f64::from(step), f64::from(ev.delta.y) * f64::from(step));
+                self.set_bar_values(cx, x + dx, y + dy);
                 self.bar_values(cx) != (x, y)
             }
             EventKind::KeyDown => {
