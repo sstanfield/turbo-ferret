@@ -12,6 +12,10 @@ use crate::widget::SkinState;
 use super::element::{MatchRule, SkinElement, SkinKind, find_state_element};
 use super::{Chain, Skin};
 
+/// Most skin elements one widget's skin paints (with its overrides and children).
+/// Real skins use a handful.
+const MAX_ELEMENTS_PER_PAINT: u32 = 256;
+
 impl Skin {
     /// Paint element `id` (with overrides and children) at `dst`. Returns the element
     /// that was used (an override, or `id` itself). TB: TBSkin::PaintSkin
@@ -25,7 +29,8 @@ impl Skin {
         v: &View<'_>,
         w: WidgetId,
     ) -> Option<TbId> {
-        self.paint_skin_in(p, dst, id, state, v, w, None)
+        let mut budget = MAX_ELEMENTS_PER_PAINT;
+        self.paint_skin_in(p, dst, id, state, v, w, None, &mut budget)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -38,14 +43,18 @@ impl Skin {
         v: &View<'_>,
         w: WidgetId,
         up: Option<&Chain<'_>>,
+        budget: &mut u32,
     ) -> Option<TbId> {
         let e = self.element(id)?;
+        // Children that list each other repeat along every path (as in TB, whose
+        // `is_painting` flag was per element too): bound the elements of one call.
+        *budget = budget.checked_sub(1)?;
         // Avoid eternal recursion when overrides refer to elements referring back.
         let here = Chain::push(up, id)?;
         let mut used = e.id;
         let mut overridden = false;
         if let Some(o) = find_state_element(&e.overrides, state, v, w, MatchRule::Default) {
-            if let Some(u) = self.paint_skin_in(p, dst, o.element, state, v, w, Some(&here)) {
+            if let Some(u) = self.paint_skin_in(p, dst, o.element, state, v, w, Some(&here), budget) {
                 used = u;
                 overridden = true;
             }
@@ -55,7 +64,7 @@ impl Skin {
         }
         for c in &e.children {
             if c.is_match(state, v, w, MatchRule::Default) {
-                self.paint_skin_in(p, dst, c.element, c.state & state, v, w, Some(&here));
+                self.paint_skin_in(p, dst, c.element, c.state & state, v, w, Some(&here), budget);
             }
         }
         Some(used)
@@ -163,9 +172,14 @@ fn src(frag: FragmentId, local: Rect, flip_x: bool, flip_y: bool) -> Rect {
 fn paint_image(p: &mut Painter, dst: Rect, e: &SkinElement, frag: FragmentId, bmp: BitmapId) {
     let (bw, bh) = (frag.rect.w, frag.rect.h);
     let r = dst.expand_xy(e.expand, e.expand);
+    // In 64 bits: the free space times the percentage may not fit in 32.
+    let at = |start: i32, ofs: i32, free: i32, percent: i32| -> i32 {
+        let v = i64::from(start) + i64::from(ofs) + i64::from(free) * i64::from(percent) / 100;
+        v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+    };
     let d = Rect::new(
-        r.x + e.img_ofs.x + (r.w - bw) * e.img_position.x / 100,
-        r.y + e.img_ofs.y + (r.h - bh) * e.img_position.y / 100,
+        at(r.x, e.img_ofs.x, r.w.saturating_sub(bw), e.img_position.x),
+        at(r.y, e.img_ofs.y, r.h.saturating_sub(bh), e.img_position.y),
         bw,
         bh,
     );
@@ -179,16 +193,30 @@ fn paint_tile(p: &mut Painter, dst: Rect, e: &SkinElement, frag: FragmentId, bmp
     if bw <= 0 || bh <= 0 || r.is_empty() {
         return;
     }
-    let mut y = r.y;
-    while y < r.bottom() {
+    // Only the tiles that can be seen: those that meet the clip (in local
+    // coordinates), starting on the grid that begins at the rect's top left. TB drew
+    // one repeating quad; a quad per tile over a large widget would never finish.
+    let t = p.translation();
+    let clip = p.clip().offset(-t.x, -t.y).clip(&r);
+    if clip.is_empty() {
+        return;
+    }
+    let first = |start: i32, from: i32, step: i32| -> i32 {
+        let (start, from, step) = (i64::from(start), i64::from(from), i64::from(step));
+        (start + (from - start) / step * step) as i32 // between start and from
+    };
+    let mut y = first(r.y, clip.y, bh);
+    while y < clip.bottom() {
         let h = bh.min(r.bottom() - y);
-        let mut x = r.x;
-        while x < r.right() {
+        let mut x = first(r.x, clip.x, bw);
+        while x < clip.right() {
             let w = bw.min(r.right() - x);
             p.draw_bitmap(Rect::new(x, y, w, h), src(frag, Rect::new(0, 0, w, h), false, false), bmp, Color::WHITE);
-            x += bw;
+            let Some(next) = x.checked_add(bw) else { break };
+            x = next;
         }
-        y += bh;
+        let Some(next) = y.checked_add(bh) else { break };
+        y = next;
     }
 }
 

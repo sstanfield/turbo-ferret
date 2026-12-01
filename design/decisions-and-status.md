@@ -172,6 +172,19 @@ Added with M5 (15 to 22), M6 (23 to 31) and M7 (32 to 38):
     - **Which name record:** Windows Unicode (encodings 1 and 10) in American English, then other Windows Unicode, then the Unicode platform, then Mac Roman (decoded in full) in English, then other Mac Roman. Other encodings (Shift JIS, symbol) are skipped; broken UTF-16 becomes U+FFFD. patter's reader decoded only ASCII from Mac Roman.
     - Tests: `crates/turbo-ferret-ttf/tests/info.rs` (every value of five test fonts against fontTools, Menlo's four styles on macOS, record ranking, Mac Roman against Python's codec, short and damaged tables). The fuzz target reads them too.
 
+### Review (2026-12-01)
+
+After the font work the whole code base was reviewed again by seven independent readers (TrueType crate; core fonts and rendering; tree, dispatch and timing; resources, layout and skin; widgets; text editing; miniquad, PNG and the demo), each confirming its findings with failing tests. The fixes, with their tests in the suite (`tests/review_*_2.rs` and the like), and the deviations they make:
+
+65. **Resources and skin:**
+    - Resolving a widget's properties (`Lookup::resolved_properties`) copies at most 10,000 nodes per widget and does not follow a reference into a node it is already resolving: a three-line file that referred back to itself copied 262,000 nodes, a five-line one did not finish.
+    - Skin `cut` is clamped to 0..`MAX_PX`, `expand` to ±`MAX_PX`, `img-position-x/y` to ±10,000 (a percentage); image placement is computed in 64 bits. Layout sums in the stack layout's second pass and skin padding on saturated sizes saturate (deviation 50 now holds there too).
+    - A `Tile` element draws only the tiles that meet the clip (TB drew one repeating quad; a quad per tile over a huge widget did not finish).
+    - One widget's skin paints at most 256 elements (overrides and children included): elements listing each other as children repeat along every path, as in TB.
+    - `@if`/`@else` at one level are decided first and the level rebuilt once (it was quadratic: 100,000 conditions took 7 s). **Deviation:** a condition is read as the tree stands before its level changes, so an `@if @>path` that names content moved up by an earlier `@if` at the same level no longer sees it there (TB resolved one condition at a time).
+    - Loading a skin again starts from an empty skin (the state lists of elements were appended to on every load, so children and overlays painted once per load).
+    - `mm` converts at `Config::dpi` before a skin is loaded and with a skin that has no `description` (it used 96).
+
 ### Review (2026-11-17)
 
 After M8 the whole code base was reviewed by six independent readers, one per area (core tree and dispatch; resources, layout and skin; rendering and backends; widgets; text editing; the M8 code), each asked to confirm its findings with failing tests. They reported 65 findings; all but the ones listed below are fixed, and their tests are in the suite (`tests/review_*.rs` in the core, `tests/review.rs` in the TrueType crate and the font tool, `tests/input_quirks.rs` in the miniquad crate), including a re-entrancy fuzzer for the core and a randomized test of `StyleEdit` against a plain `String`. Nothing was found in the renderer, painter, atlas, glyph cache or software renderer.

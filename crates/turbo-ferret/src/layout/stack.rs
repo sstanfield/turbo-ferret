@@ -254,59 +254,60 @@ pub fn arrange(cx: &mut Ctx, s: &StackSettings) -> i32 {
         items.push((c, ps, g, ending));
     }
 
-    let mut missing = (total_pref - lr.w).max(0);
-    let mut extra = (lr.w - total_pref).max(0);
+    // (Sums saturate: sizes come from resources and hosts, deviation 50.)
+    let mut missing = total_pref.saturating_sub(lr.w).max(0);
+    let mut extra = lr.w.saturating_sub(total_pref).max(0);
     let mut offset = lr.x;
     if extra != 0 && s.distribution_position != LayoutDistributionPosition::LeftTop {
         let mut used = total_pref;
         if s.distribution != LayoutDistribution::Preferred {
-            used += extra.min(total_max_diff);
+            used = used.saturating_add(extra.min(total_max_diff));
         }
         if s.distribution_position == LayoutDistributionPosition::Center {
-            offset += (lr.w - used) / 2;
+            offset = offset.saturating_add(lr.w.saturating_sub(used) / 2);
         } else {
-            offset += lr.w - used;
+            offset = offset.saturating_add(lr.w.saturating_sub(used));
         }
     }
 
     // Pass 2: place.
-    let mut used = 0;
+    let mut used: i32 = 0;
     for (c, ps, g, ending) in items {
         let mut width = ps.pref.w;
         if missing != 0 && total_min_diff != 0 {
-            let diff = ps.pref.w - ps.min.w;
+            let diff = ps.pref.w.saturating_sub(ps.min.w);
             let factor = diff as f32 / total_min_diff as f32;
             let removed = ((missing as f32 * factor) as i32).min(diff);
-            width -= removed;
-            total_min_diff -= diff;
-            missing -= removed;
+            width = width.saturating_sub(removed);
+            total_min_diff = total_min_diff.saturating_sub(diff);
+            missing = missing.saturating_sub(removed);
         } else if extra != 0 && total_max_diff != 0 && qualifies(s, g) {
             let capped = lr.w.min(ps.max.w);
-            let diff = capped - ps.pref.w;
+            let diff = capped.saturating_sub(ps.pref.w);
             let factor = diff as f32 / total_max_diff as f32;
             let added = ((extra as f32 * factor) as i32).min(diff);
-            width += added;
-            total_max_diff -= diff;
-            extra -= added;
+            width = width.saturating_add(added);
+            total_max_diff = total_max_diff.saturating_sub(diff);
+            extra = extra.saturating_sub(added);
         }
         let avail_h = lr.h;
         let height = wanted_height(s, g, &ps, avail_h);
         let mut pos = lr.y;
         match s.position {
-            LayoutPosition::Center => pos += (avail_h - height) / 2,
-            LayoutPosition::RightBottom => pos += avail_h - height,
+            LayoutPosition::Center => pos = pos.saturating_add(avail_h.saturating_sub(height) / 2),
+            LayoutPosition::RightBottom => pos = pos.saturating_add(avail_h.saturating_sub(height)),
             LayoutPosition::Gravity => {
                 if g.fills_y() {
-                    pos += (avail_h - height) / 2;
+                    pos = pos.saturating_add(avail_h.saturating_sub(height) / 2);
                 } else if g.contains(Gravity::BOTTOM) {
-                    pos += avail_h - height;
+                    pos = pos.saturating_add(avail_h.saturating_sub(height));
                 }
             }
             LayoutPosition::LeftTop => {}
         }
-        let r = Rect::new(used + offset, pos, width, height);
-        used += width + ending;
+        let r = Rect::new(used.saturating_add(offset), pos, width, height);
+        used = used.saturating_add(width.saturating_add(ending));
         cx.set_rect(c, rot_rect(r, s.axis));
     }
-    (used - lr.w).max(0)
+    used.saturating_sub(lr.w).max(0)
 }

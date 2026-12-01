@@ -171,34 +171,47 @@ pub(crate) fn resolve_conditions(root: &mut ResNode, refs: Option<&RefTrees>) {
 }
 
 /// Resolve the conditions among the children of the node at `path` (and below).
+/// The level is decided first (each condition read as the tree stands before this
+/// level changes) and then rebuilt in one pass: removing and splicing per condition
+/// made a level of n conditions cost n squared.
 // TB: tb_node_ref_tree.cpp TBNodeRefTree::ResolveConditions
 fn resolve_level(root: &mut ResNode, path: &mut Vec<usize>, refs: Option<&RefTrees>) {
+    // Which children stay: plain nodes, and true branches (to be replaced by their
+    // children). Decided in order, since `@else` takes the opposite of the last one.
+    let count = root.at(path).children.len();
+    let mut keep = Vec::with_capacity(count);
     let mut condition = false;
-    let mut i = 0;
-    loop {
-        let parent = root.at(path);
-        let Some(node) = parent.children.get(i) else { break };
+    let mut any = false;
+    for i in 0..count {
+        let node = &root.at(path).children[i];
         let is_if = &*node.name == "@if";
         if !is_if && &*node.name != "@else" {
-            path.push(i);
-            resolve_level(root, path, refs);
-            path.pop();
-            i += 1;
+            keep.push(true);
             continue;
         }
+        any = true;
         condition = if is_if { follow(refs, root, node).value.as_int() != 0 } else { !condition };
-        if condition {
-            // Resolve the branch first, since its content is skipped once moved up.
+        keep.push(condition);
+    }
+    // Resolve below every node that stays (a true branch before it is moved up).
+    for (i, &k) in keep.iter().enumerate() {
+        if k {
             path.push(i);
             resolve_level(root, path, refs);
             path.pop();
-            let parent = root.at_mut(path);
-            let branch = parent.children.remove(i);
-            let moved = branch.children.len();
-            parent.children.splice(i..i, branch.children);
-            i += moved;
-        } else {
-            root.at_mut(path).children.remove(i);
+        }
+    }
+    if !any {
+        return;
+    }
+    let parent = root.at_mut(path);
+    let old = core::mem::take(&mut parent.children);
+    for (node, k) in old.into_iter().zip(keep) {
+        let is_branch = &*node.name == "@if" || &*node.name == "@else";
+        match (k, is_branch) {
+            (false, _) => {}
+            (true, true) => parent.children.extend(node.children),
+            (true, false) => parent.children.push(node),
         }
     }
 }

@@ -178,6 +178,10 @@ impl Ui {
             #[cfg(feature = "debug")]
             debug: Default::default(),
         };
+        // `mm` converts at the screen's DPI also before (or without) a skin that says
+        // more about DPI. TB read the system DPI for it.
+        ui.dim = DimensionConverter::new(96, 96, ui.config.dpi.max(1));
+        ui.skin.dim = ui.dim.clone();
         crate::widgets::register_builtins(&mut ui);
         // Text is readable from the start: the built-in font at the size for the
         // screen's DPI (14 pixels at 96 DPI). `set_default_font` replaces it.

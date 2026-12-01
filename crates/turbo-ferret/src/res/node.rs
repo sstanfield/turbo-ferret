@@ -235,6 +235,9 @@ impl<'a> IntoIterator for &'a ResNode {
     }
 }
 
+/// Most nodes one [`Lookup::resolved_properties`] resolves.
+const MAX_RESOLVED_NODES: usize = 10_000;
+
 /// What value lookups need besides the node: the document root (for `@>` references), the
 /// ref trees (for `@tree>` references) and the language (for `@key` strings).
 ///
@@ -288,22 +291,35 @@ impl<'a> Lookup<'a> {
         if !refers(node, is_widget) {
             return None;
         }
+        let mut budget = MAX_RESOLVED_NODES;
+        let mut path = alloc::vec![node as *const ResNode];
         Some(ResNode {
             name: node.name.clone(),
             value: node.value.clone(),
-            children: self.resolved_children(node, is_widget, 0),
+            children: self.resolved_children(node, is_widget, &mut path, &mut budget),
         })
     }
 
-    fn resolved_children(&self, node: &'a ResNode, is_widget: &dyn Fn(&str) -> bool, depth: u32) -> Vec<ResNode> {
+    /// `path` holds the nodes being resolved (a target already on it is a loop and
+    /// is copied as it is); `budget` counts the nodes still to be resolved, so that
+    /// references that fan out cannot copy without end (TB resolved lazily and copied
+    /// nothing). Past either limit, nodes are copied unresolved.
+    fn resolved_children(
+        &self,
+        node: &'a ResNode,
+        is_widget: &dyn Fn(&str) -> bool,
+        path: &mut Vec<*const ResNode>,
+        budget: &mut usize,
+    ) -> Vec<ResNode> {
         /// References into subtrees that refer on are followed this deep.
-        const MAX_DEPTH: u32 = 16;
+        const MAX_DEPTH: usize = 16;
         node.children
             .iter()
             .map(|c| {
-                if is_widget(&c.name) || depth >= MAX_DEPTH {
+                if is_widget(&c.name) || path.len() > MAX_DEPTH || *budget == 0 {
                     return c.clone();
                 }
+                *budget -= 1;
                 let target = self.follow(c);
                 let value = match (&target.value, self.lang) {
                     (Value::Str(s), Some(lang)) => {
@@ -312,7 +328,16 @@ impl<'a> Lookup<'a> {
                     }
                     (v, _) => v.clone(),
                 };
-                ResNode { name: c.name.clone(), value, children: self.resolved_children(target, is_widget, depth + 1) }
+                let key = target as *const ResNode;
+                let children = if path.contains(&key) {
+                    Vec::new() // a loop: the reference's value only
+                } else {
+                    path.push(key);
+                    let kids = self.resolved_children(target, is_widget, path, budget);
+                    path.pop();
+                    kids
+                };
+                ResNode { name: c.name.clone(), value, children }
             })
             .collect()
     }

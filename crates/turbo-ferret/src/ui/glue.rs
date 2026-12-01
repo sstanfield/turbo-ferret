@@ -65,21 +65,21 @@ impl Ui {
         } else if let (0, Some(iw)) = (ps.pref.w, e.intrinsic_width()) {
             ps.pref.w = iw;
         } else {
-            ps.min.w += ph;
-            ps.pref.w += ph;
+            ps.min.w = ps.min.w.saturating_add(ph);
+            ps.pref.w = ps.pref.w.saturating_add(ph);
         }
         if let Some(v) = e.sizes.pref_height {
             ps.pref.h = v;
         } else if let (0, Some(ih)) = (ps.pref.h, e.intrinsic_height()) {
             ps.pref.h = ih;
         } else {
-            ps.min.h += pv;
-            ps.pref.h += pv;
+            ps.min.h = ps.min.h.saturating_add(pv);
+            ps.pref.h = ps.pref.h.saturating_add(pv);
         }
         ps.min.w = e.sizes.min_width.unwrap_or_else(|| ps.min.w.max(e.intrinsic_min_width()));
         ps.min.h = e.sizes.min_height.unwrap_or_else(|| ps.min.h.max(e.intrinsic_min_height()));
-        ps.max.w = e.sizes.max_width.unwrap_or(ps.max.w + ph);
-        ps.max.h = e.sizes.max_height.unwrap_or(ps.max.h + pv);
+        ps.max.w = e.sizes.max_width.unwrap_or(ps.max.w.saturating_add(ph));
+        ps.max.h = e.sizes.max_height.unwrap_or(ps.max.h.saturating_add(pv));
         ps.pref = ps.pref.max(ps.min);
     }
 

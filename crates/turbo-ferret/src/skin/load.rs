@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use crate::geom::{Color, Edges, Point, Size};
 use crate::id::TbId;
-use crate::layout::dim::DimensionConverter;
+use crate::layout::dim::{DimensionConverter, MAX_PX};
 use crate::res::{ResNode, unescape};
 use crate::services::{ImageDecoder, ResourceLoader};
 use crate::value::Value;
@@ -45,6 +45,13 @@ impl Skin {
         screen_dpi: i32,
         refs: Option<&crate::res::RefTrees>,
     ) -> Result<(), SkinError> {
+        // Loading again starts over: elements are patched by later files (the
+        // override skin) and their state lists appended to, which across loads would
+        // pile up copies. The DPI is the screen's unless the skin says more.
+        self.elements.clear();
+        self.files.clear();
+        self.defaults = super::SkinDefaults::default();
+        self.dim = DimensionConverter::new(96, 96, screen_dpi.max(1));
         self.load_internal(loader, path, screen_dpi, refs)?;
         if let Some(o) = override_path {
             self.load_internal(loader, o, screen_dpi, refs)?;
@@ -125,8 +132,9 @@ impl Skin {
             e.bitmap_file = loader.resolve(skin_path, &b);
         }
         // (Scaled for the bitmap's DPI when the bitmaps are loaded.)
-        e.file_cut = n.int("cut", e.file_cut);
-        e.file_expand = n.int("expand", e.file_expand);
+        // Clamped like other dimensions (deviation 50): they are doubled and summed.
+        e.file_cut = n.int("cut", e.file_cut).clamp(0, MAX_PX);
+        e.file_expand = n.int("expand", e.file_expand).clamp(-MAX_PX, MAX_PX);
         (e.cut, e.expand) = (e.file_cut, e.file_expand);
         if let Some(p) = n.get("padding") {
             let px = |v: &Value| dc.px_from_value(v, 0);
@@ -149,8 +157,9 @@ impl Skin {
         e.sizes.max_height = opt("max-height", e.sizes.max_height);
         e.spacing = opt("spacing", e.spacing);
         e.content_ofs = Point::new(px("content-ofs-x", e.content_ofs.x), px("content-ofs-y", e.content_ofs.y));
-        e.img_position =
-            Point::new(n.int("img-position-x", e.img_position.x), n.int("img-position-y", e.img_position.y));
+        // A percentage of the free space (TB used 0 to 100); far outside that is nonsense.
+        let pos = |path: &str, cur: i32| n.int(path, cur).clamp(-10_000, 10_000);
+        e.img_position = Point::new(pos("img-position-x", e.img_position.x), pos("img-position-y", e.img_position.y));
         e.img_ofs = Point::new(px("img-ofs-x", e.img_ofs.x), px("img-ofs-y", e.img_ofs.y));
         e.flip_x = n.int("flip-x", e.flip_x as i32) != 0;
         e.flip_y = n.int("flip-y", e.flip_y as i32) != 0;
