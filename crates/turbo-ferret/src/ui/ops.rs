@@ -149,6 +149,28 @@ impl Ui {
         if id == self.root() || !self.tree.is_live(id) {
             return;
         }
+        // Removed again from one of its own removal notifications (a widget that dies
+        // from `on_removed`): the removal under way finishes the job, once.
+        if self.pending.removing.contains(&id) {
+            return;
+        }
+        self.pending.removing.push(id);
+        self.remove_notified(id);
+        self.pending.removing.retain(|&r| r != id);
+    }
+
+    /// Call `on_removed` on `w`, unless it was called already.
+    fn tell_removed(&mut self, w: WidgetId) {
+        let Some(n) = self.tree.live_mut(w) else { return };
+        if n.flags.contains(NodeFlags::REMOVE_NOTIFIED) {
+            return;
+        }
+        n.flags.insert(NodeFlags::REMOVE_NOTIFIED);
+        call_hook(self, w, |b, cx| b.on_removed(cx));
+    }
+
+    /// The removal itself, with `id` on the `removing` list.
+    fn remove_notified(&mut self, id: WidgetId) {
         let parent = self.tree.parent(id);
 
         // 1. Notifications (listeners, own hook, parent hook).
@@ -162,8 +184,8 @@ impl Ui {
         if !self.tree.is_live(id) {
             return;
         }
-        call_hook(self, id, |w, cx| w.on_removed(cx));
-        if let Some(p) = parent {
+        self.tell_removed(id);
+        if let Some(p) = parent.filter(|_| self.tree.is_live(id)) {
             call_hook(self, p, |w, cx| w.on_child_removed(cx, id));
         }
         if !self.tree.is_live(id) {
@@ -175,7 +197,7 @@ impl Ui {
         self.tree.collect_subtree(id, &mut below);
         for w in below.into_iter().filter(|&w| w != id) {
             if self.tree.is_live(w) {
-                call_hook(self, w, |b, cx| b.on_removed(cx));
+                self.tell_removed(w);
             }
         }
         if !self.tree.is_live(id) {

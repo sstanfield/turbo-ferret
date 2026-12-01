@@ -69,7 +69,9 @@ impl Default for Config {
 
 impl Config {
     pub fn for_dpi(dpi: i32) -> Config {
-        Config { dpi, long_click_delay_ms: 500, pan_threshold: 5 * dpi / 96, pixels_per_line: 40 * dpi / 96 }
+        // In 64 bits: the DPI comes from the host.
+        let scaled = |n: i64| (n * i64::from(dpi) / 96).clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        Config { dpi, long_click_delay_ms: 500, pan_threshold: scaled(5), pixels_per_line: scaled(40) }
     }
 }
 
@@ -96,6 +98,8 @@ pub(crate) struct Pending {
     pub arrange_from: Vec<(WidgetId, Size)>,
     /// Work on a widget that needs its hooks, asked for while one of them ran.
     pub when_free: Vec<(WidgetId, Deferred)>,
+    /// Widgets whose removal is under way (their notifications are running).
+    pub removing: Vec<WidgetId>,
 }
 
 /// See [`Pending::when_free`].

@@ -150,12 +150,19 @@ impl Rect {
     pub fn move_in(&self, b: &Rect) -> Rect {
         let clamp = |v: i32, lo: i32, hi: i32| if v > hi { hi.max(lo) } else { v.max(lo) };
         // TB's ClampClipMax: clamp to [min, max] but min wins.
-        Rect::new(clamp(self.x, b.x, b.x + b.w - self.w), clamp(self.y, b.y, b.y + b.h - self.h), self.w, self.h)
+        let (max_x, max_y) =
+            (b.x.saturating_add(b.w).saturating_sub(self.w), b.y.saturating_add(b.h).saturating_sub(self.h));
+        Rect::new(clamp(self.x, b.x, max_x), clamp(self.y, b.y, max_y), self.w, self.h)
     }
 
     /// TB: TBRect::CenterIn
     pub const fn center_in(&self, b: &Rect) -> Rect {
-        Rect::new(b.x + (b.w - self.w) / 2, b.y + (b.h - self.h) / 2, self.w, self.h)
+        Rect::new(
+            b.x.saturating_add(b.w.saturating_sub(self.w) / 2),
+            b.y.saturating_add(b.h.saturating_sub(self.h) / 2),
+            self.w,
+            self.h,
+        )
     }
 
     /// TB: TBRect::Union
@@ -170,7 +177,7 @@ impl Rect {
         let miny = self.y.min(r.y);
         let maxx = self.right().max(r.right());
         let maxy = self.bottom().max(r.bottom());
-        Rect::new(minx, miny, maxx - minx, maxy - miny)
+        Rect::new(minx, miny, maxx.saturating_sub(minx), maxy.saturating_sub(miny))
     }
 
     /// Intersection (empty `Rect::ZERO` if they do not intersect). TB: TBRect::Clip
@@ -202,10 +209,10 @@ impl Edges {
         Edges::new(v, v, v, v)
     }
     pub const fn horizontal(&self) -> i32 {
-        self.left + self.right
+        self.left.saturating_add(self.right)
     }
     pub const fn vertical(&self) -> i32 {
-        self.top + self.bottom
+        self.top.saturating_add(self.bottom)
     }
 }
 

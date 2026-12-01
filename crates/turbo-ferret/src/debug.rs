@@ -75,8 +75,8 @@ pub(crate) struct DebugState {
 impl DebugState {
     /// Forget highlights that have run out.
     pub fn prune(&mut self, now: Millis) {
-        self.measured.retain(|_, t| now < *t + HIGHLIGHT_MS);
-        self.arranged.retain(|_, t| now < *t + HIGHLIGHT_MS);
+        self.measured.retain(|_, t| now < t.saturating_add(HIGHLIGHT_MS));
+        self.arranged.retain(|_, t| now < t.saturating_add(HIGHLIGHT_MS));
     }
 }
 

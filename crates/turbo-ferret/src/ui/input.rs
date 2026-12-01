@@ -337,8 +337,10 @@ impl Ui {
         let Some(cap) = self.input.captured else { return };
         let d = self.input.down_pos - lp;
         let th = self.config.pan_threshold;
-        let start_x = d.x.abs() >= th;
-        let start_y = d.y.abs() >= th;
+        // (`unsigned_abs`: the distance can be i32::MIN after a far move.)
+        let reach = th.max(0).unsigned_abs();
+        let start_x = d.x.unsigned_abs() >= reach;
+        let start_y = d.y.unsigned_abs() >= reach;
         if !(self.input.panning || start_x || start_y) {
             return;
         }

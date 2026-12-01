@@ -17,6 +17,11 @@ use super::Ui;
 const PAN_START_THRESHOLD_MS: Millis = 50;
 const PAN_POWER_ACC_THRESHOLD_MS: Millis = 600;
 const PAN_POWER_MULTIPLIER: f32 = 1.3;
+
+/// The most power quick pans in a row build up (TB had no limit: after a few
+/// hundred flicks it reached infinity, and the speed of an axis that did not move
+/// became NaN, so the scroll never ended).
+const MAX_PAN_POWER: f32 = 8.0;
 const SCROLL_DECAY: f32 = 200.0;
 const SF_GATE_THRESHOLD: f32 = 0.01;
 
@@ -212,9 +217,9 @@ impl Ui {
         }
         s.started = true;
         // Pans that follow each other quickly get more power.
-        if s.scroll_start.is_some_and(|t| now < t + PAN_POWER_ACC_THRESHOLD_MS) {
-            s.power[0] *= PAN_POWER_MULTIPLIER;
-            s.power[1] *= PAN_POWER_MULTIPLIER;
+        if s.scroll_start.is_some_and(|t| now < t.saturating_add(PAN_POWER_ACC_THRESHOLD_MS)) {
+            s.power[0] = (s.power[0] * PAN_POWER_MULTIPLIER).min(MAX_PAN_POWER);
+            s.power[1] = (s.power[1] * PAN_POWER_MULTIPLIER).min(MAX_PAN_POWER);
         } else {
             s.power = [1.0; 2];
         }
@@ -285,7 +290,7 @@ impl Ui {
         let Some(s) = self.tree.scrollers.get(id) else { return };
         let (pan_d, dt, power) = (s.pan_d, s.pan_delta_time, s.power);
         // The pointer rested before it was released: no flick.
-        if s.pan_time.is_none_or(|t| now >= t + PAN_START_THRESHOLD_MS) {
+        if s.pan_time.is_none_or(|t| now >= t.saturating_add(PAN_START_THRESHOLD_MS)) {
             return self.scroller_stop_or_snap(id);
         }
         // Too little speed: do not scroll by accident.
@@ -293,7 +298,11 @@ impl Ui {
         if (math::abs(pan_d[0]) < threshold && math::abs(pan_d[1]) < threshold) || dt == 0.0 {
             return self.scroller_stop_or_snap(id);
         }
-        let ppms = [pan_d[0] / dt as f32 * power[0], pan_d[1] / dt as f32 * power[1]];
+        let speed = |d: f32, p: f32| -> f32 {
+            let v = d / dt as f32 * p;
+            if v.is_finite() { v } else { 0.0 }
+        };
+        let ppms = [speed(pan_d[0], power[0]), speed(pan_d[1], power[1])];
         self.scroller_adjust_and_scroll(id, ppms);
     }
 

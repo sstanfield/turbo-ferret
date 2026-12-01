@@ -394,7 +394,7 @@ fn paint_node(v: &View<'_>, f: &mut Frame<'_>, p: &mut Painter, id: WidgetId, st
         // Paint recently arranged layouts with red and recently measured widgets
         // with yellow, and keep repainting until they have timed out.
         // TB: TBWidget::InvokePaint (LAYOUT_PS_DEBUGGING)
-        let recent = |t: Option<&Millis>| t.is_some_and(|&t| f.now < t + crate::debug::HIGHLIGHT_MS);
+        let recent = |t: Option<&Millis>| t.is_some_and(|&t| f.now < t.saturating_add(crate::debug::HIGHLIGHT_MS));
         let (arranged, measured) = (recent(f.debug.arranged.get(&id)), recent(f.debug.measured.get(&id)));
         p.set_translation(origin);
         p.set_opacity(opacity);

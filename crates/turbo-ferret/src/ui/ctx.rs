@@ -139,8 +139,8 @@ impl Ctx<'_> {
     /// The default arrange: children follow the edges their gravity names.
     /// TB: TBWidget::OnResized
     pub fn default_arrange(&mut self, old: Size, new: Size) {
-        let dw = new.w - old.w;
-        let dh = new.h - old.h;
+        let dw = new.w.saturating_sub(old.w);
+        let dh = new.h.saturating_sub(old.h);
         let kids = self.ui.children(self.this).to_vec();
         for c in kids {
             let Some(n) = self.ui.tree.live(c) else { continue };
@@ -150,14 +150,14 @@ impl Ctx<'_> {
             let g = n.gravity;
             let mut r = n.rect;
             if g.fills_x() {
-                r.w += dw;
+                r.w = r.w.saturating_add(dw);
             } else if g.contains(crate::layout::size::Gravity::RIGHT) {
-                r.x += dw;
+                r.x = r.x.saturating_add(dw);
             }
             if g.fills_y() {
-                r.h += dh;
+                r.h = r.h.saturating_add(dh);
             } else if g.contains(crate::layout::size::Gravity::BOTTOM) {
-                r.y += dh;
+                r.y = r.y.saturating_add(dh);
             }
             self.ui.set_rect(c, r);
         }

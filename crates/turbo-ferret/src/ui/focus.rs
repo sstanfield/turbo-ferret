@@ -64,11 +64,20 @@ impl Ui {
                     n.flags.remove(NodeFlags::KEY_PRESSED);
                 }
             }
-            call_hook(self, o, |w, cx| w.on_focus_changed(cx, false));
+            // A busy widget hears it when its hook returns, if it is still true.
+            self.when_free(o, move |ui| {
+                if ui.input.focused != Some(o) {
+                    call_hook(ui, o, |w, cx| w.on_focus_changed(cx, false));
+                }
+            });
             self.notify_focus(o, false);
         }
         if self.input.focused == Some(id) {
-            call_hook(self, id, |w, cx| w.on_focus_changed(cx, true));
+            self.when_free(id, move |ui| {
+                if ui.input.focused == Some(id) {
+                    call_hook(ui, id, |w, cx| w.on_focus_changed(cx, true));
+                }
+            });
         }
         if self.input.focused == Some(id) {
             self.notify_focus(id, true);
@@ -173,7 +182,12 @@ impl Ui {
         }
         n.flags.set(NodeFlags::ACTIVE_WINDOW, active);
         self.set_state(win, WidgetState::SELECTED, active);
-        call_hook(self, win, |w, cx| w.on_window_active_changed(cx, active));
+        // A busy window hears it when its hook returns, if it is still true.
+        self.when_free(win, move |ui| {
+            if ui.tree.live(win).is_some_and(|n| n.flags.contains(NodeFlags::ACTIVE_WINDOW) == active) {
+                call_hook(ui, win, |w, cx| w.on_window_active_changed(cx, active));
+            }
+        });
     }
 
     /// TB: TBWindow::EnsureFocus

@@ -85,6 +85,13 @@ pub enum AnimProp {
     RectDeltaOut(Rect),
 }
 
+impl AnimProp {
+    /// An opacity animation (the others animate the rect).
+    pub fn is_opacity(&self) -> bool {
+        matches!(self, AnimProp::Opacity { .. })
+    }
+}
+
 /// TB: ANIMATION_TIME
 #[derive(Copy, Clone, Debug, Eq, PartialEq, Default)]
 pub enum Start {
@@ -185,9 +192,8 @@ impl Ui {
     /// same widget is aborted first.
     pub fn animate(&mut self, spec: AnimSpec) -> AnimId {
         let same = |k: &Kind| match k {
-            Kind::Builtin(s) => {
-                s.target == spec.target && core::mem::discriminant(&s.prop) == core::mem::discriminant(&spec.prop)
-            }
+            // The rect forms (plain and delta) are one property: the last one wins.
+            Kind::Builtin(s) => s.target == spec.target && s.prop.is_opacity() == spec.prop.is_opacity(),
             Kind::Custom(_) => false,
         };
         let old: Vec<AnimId> = self
@@ -362,7 +368,12 @@ impl Ui {
                         if cur == Rect::ZERO {
                             return false; // not laid out yet
                         }
-                        let moved = Rect::new(cur.x + d.x, cur.y + d.y, cur.w + d.w, cur.h + d.h);
+                        let moved = Rect::new(
+                            cur.x.saturating_add(d.x),
+                            cur.y.saturating_add(d.y),
+                            cur.w.saturating_add(d.w),
+                            cur.h.saturating_add(d.h),
+                        );
                         let (from, to) =
                             if matches!(s.prop, AnimProp::RectDeltaIn(_)) { (cur, moved) } else { (moved, cur) };
                         s.prop = AnimProp::Rect { from, to };
@@ -401,7 +412,8 @@ impl Ui {
 }
 
 fn lerp(a: i32, b: i32, t: f32) -> i32 {
-    (a as f32 + (b - a) as f32 * t) as i32
+    // In f64: `b - a` may not fit in an i32 (the cast back saturates).
+    (f64::from(a) + (f64::from(b) - f64::from(a)) * f64::from(t)) as i32
 }
 
 fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {

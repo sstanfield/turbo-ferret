@@ -24,9 +24,22 @@ pub fn ceil(x: f32) -> f32 {
     if t < x { t + 1.0 } else { t }
 }
 
-/// Round half away from zero (like C `roundf`).
+/// Round half away from zero (like C `roundf`). From the fraction itself: adding
+/// 0.5 first rounds in the addition (0.49999997 became 1, and odd integers above
+/// 2^23 went up by one).
 pub fn round(x: f32) -> f32 {
-    if x >= 0.0 { floor(x + 0.5) } else { ceil(x - 0.5) }
+    if x.is_nan() || abs(x) >= FRAC_LIMIT {
+        return x; // whole already, inf or NaN
+    }
+    let t = trunc(x);
+    let f = x - t; // exact
+    if f >= 0.5 {
+        t + 1.0
+    } else if f <= -0.5 {
+        t - 1.0
+    } else {
+        t
+    }
 }
 
 /// Square root: bit-trick estimate refined by Newton steps.
@@ -36,6 +49,10 @@ pub fn sqrt(x: f32) -> f32 {
     }
     if x.is_infinite() {
         return x;
+    }
+    if x < f32::MIN_POSITIVE {
+        // Subnormal: the bit trick's estimate is too far off; scale by 2^24 first.
+        return sqrt(x * 16_777_216.0) / 4096.0;
     }
     let mut y = f32::from_bits((x.to_bits() >> 1) + 0x1fbd_1df5);
     for _ in 0..3 {
@@ -113,11 +130,11 @@ pub fn ln(x: f32) -> f32 {
 }
 
 /// Integer power of an f32.
-pub fn powi(mut x: f32, mut n: i32) -> f32 {
+pub fn powi(mut x: f32, n: i32) -> f32 {
     if n < 0 {
         x = 1.0 / x;
-        n = -n;
     }
+    let mut n = n.unsigned_abs();
     let mut r = 1.0;
     while n > 0 {
         if n & 1 == 1 {

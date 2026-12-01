@@ -39,6 +39,9 @@ flags! {
         const INFLATE_BOTTOM = 4096;
         /// Layout invalidation stops here (see `Ui::set_layout_boundary`).
         const LAYOUT_BOUNDARY = 8192;
+        /// `on_removed` was called: a removal that comes through again (from one
+        /// of the notifications) does not call it twice.
+        const REMOVE_NOTIFIED = 16384;
     }
 }
 

@@ -73,7 +73,7 @@ Each keeps TB's behaviour or fixes a problem found while porting; none adds a de
 10. *(Gone with M5: panning now feeds the kinetic scroller.)*
 11. **`Color` is a struct of four `u8`s** (straight alpha) rather than `Color(u32)`.
 12. **The skin condition target `ancestors`** no longer falls through to `prev sibling` (a missing `break` in TB).
-13. **Busy semantics, as designed, with these visible effects:** a widget's own `on_event` is not called for events it emits from its own hooks; a widget that removes itself from its own hook gets no `on_removed`; a parent that adds or removes children from its own hook gets no `on_child_added`/`on_child_removed`.
+13. **Busy semantics, as designed, with these visible effects** (focus and window activation are replayed since deviation 69): a widget's own `on_event` is not called for events it emits from its own hooks; a widget that removes itself from its own hook gets no `on_removed`; a parent that adds or removes children from its own hook gets no `on_child_added`/`on_child_removed`.
 14. *(Gone with M5: the demo main window is TB's `test_ui.tb.txt`.)* 
 
 Added with M5 (15 to 22), M6 (23 to 31) and M7 (32 to 38):
@@ -202,6 +202,14 @@ After the font work the whole code base was reviewed again by seven independent 
     - **Deviation (recorded now, made at M3):** the glyph cache never drops single glyphs while drawing. Between frames, if it holds more than its page limit (2), it is cleared and the next frame renders what it uses again; if one frame needs more, the limit is raised to fit (TB dropped the least recently used glyphs of its one page while drawing). See `font/cache.rs`.
 
 68. **Widgets:** `SelectDropdown::set_source` with the source it has keeps the selection (as TB and `SelectList`); the dropdown measures as its button does (an empty one was too large before its first update); slider and scroll bar ignore NaN limits (`clamp` panicked) and NaN values (they stuck); wheel deltas from the host are multiplied in f64 or saturating (scroll bar, scroll container, layout overflow, edit field); the resizer's drag saturates.
+
+69. **Tree, dispatch and timing:**
+    - **A busy widget hears `on_focus_changed` and `on_window_active_changed` when its hook returns** (if still true), through `when_free`: a window activated while it was busy kept an inactive title bar, and a widget that focused itself from its own hook never heard `focus = true` (extends deviation 47).
+    - **Removal notifies once:** `on_removed` is called at most once per widget (a node flag), and a widget removed again from one of its own removal notifications (dying from `on_removed`) is not removed a second time (a list of removals under way). A parent that removed itself from `on_child_removed` made its child hear `on_removed` twice; a widget that died from `on_removed` made both it and its parent hear twice.
+    - **Scroll power is capped at 8** (TB had no cap: after a few hundred quick flicks it was infinite, the speed of an axis that did not move became NaN, and the scroll never ended), and a speed that is not finite is 0.
+    - `animate` treats the three rect forms as one property, so the last call wins (a delta animation and a plain one both ran).
+    - Saturating arithmetic on host values in the scroller's timers, pan detection, `default_arrange`, rect animations (interpolated in f64), `Config::for_dpi`, `Rect::union`/`move_in`/`center_in`, `Edges` sums and the debug highlights.
+    - `math::round` rounds from the fraction (0.49999997 gave 1, odd integers above 2^23 went up by one), `sqrt` handles subnormals, `powi` takes `i32::MIN`.
 
 ### Review (2026-11-17)
 
