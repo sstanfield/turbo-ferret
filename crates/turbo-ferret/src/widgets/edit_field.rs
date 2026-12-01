@@ -707,17 +707,23 @@ impl Widget for EditField {
         }
         let old = self.edit.layout_size();
         let wrapping = self.edit.is_wrapping();
-        if wrapping {
-            // Lay the text out in a virtual width to get the same content size every
-            // time, whatever size the field has now.
+        // Wrapping text, and text not laid out yet (a field without a width lays
+        // out nothing when its alignment depends on the width: centred or right
+        // aligned text measured 0 wide, so the field never got one), are laid out in
+        // a virtual width to measure. Wrapped text gets the same content size every
+        // time, whatever size the field has now.
+        let trial = wrapping || old.w <= 0;
+        if trial {
             let width =
                 if sc.available.w != crate::layout::size::NO_RESTRICTION { sc.available.w } else { self.virtual_width };
             self.edit.set_layout_size(&mut Env { cx: &mut *cx, root: self.root }, width, old.h, true);
+        }
+        if wrapping {
             ps.dependency = SizeDep::HEIGHT_DEPEND_ON_WIDTH;
         }
         let width = self.edit.content_width();
         let height = self.edit.content_height().max(font_height);
-        if wrapping {
+        if trial {
             self.edit.set_layout_size(&mut Env { cx: &mut *cx, root: self.root }, old.w, old.h, true);
             // The trial layout is not something to scroll or repaint for.
             self.edit.take_effects();

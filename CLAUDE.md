@@ -50,7 +50,7 @@ cargo run -p turbo-ferret-demo                      # the windowed demo
 ./target/debug/turbo-ferret-demo --frames 90        # scripted run: draws 90 frames and quits
 BLESS=1 cargo test -p turbo-ferret-soft             # rewrite golden images (then LOOK at them)
 cargo test -p turbo-ferret-demo                     # headless demo flows; writes PNGs to target/
-FUZZ_FULL=1 cargo test -p turbo-ferret --test review_edit_fuzz
+FUZZ_FULL=1 cargo test -p turbo-ferret --test review_edit_fuzz --test review_edit_fuzz_2   # after touching edit/
 FONT_FUZZ_ITER=20000 cargo test --release -p turbo-ferret-ttf --test cff damaged   # random damage to the CFF test fonts
 (cd crates/turbo-ferret-ttf/fuzz && cargo +nightly fuzz run font)                  # see its Cargo.toml for the corpus
 cargo test -p turbo-ferret --test review_core_fuzz -- --ignored

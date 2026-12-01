@@ -192,8 +192,9 @@ tool disagree.
   uploaded once per `Ui`.
 - **Byte offsets in text.** `StyleEdit` positions are byte offsets on `char`
   boundaries. A position just behind a block's line break means the start of the
-  next block. `review_edit_fuzz.rs` checks every operation against a plain
-  `String`; run it after touching `edit/`.
+  next block. `review_edit_fuzz.rs` and `review_edit_fuzz_2.rs` (more
+  operations, CRLFs, lone CRs) check every operation against a plain `String`;
+  run them with `FUZZ_FULL=1` after touching `edit/`.
 - **Numbers from resources and hosts are arbitrary.** Geometry sums saturate
   (`Point`, `Rect`); dimensions are clamped (`MAX_PX`). Use `saturating_*` when
   adding sizes or times.

@@ -445,11 +445,23 @@ impl StyleEdit {
         for (i, b) in self.blocks.iter().enumerate() {
             let after_break = gofs == b.text.len() && i + 1 < self.blocks.len() && b.ends_with_break();
             if gofs <= b.text.len() && !after_break {
-                return Some(TextOfs::new(i, floor_boundary(&b.text, gofs)));
+                return Some(self.off_crlf(TextOfs::new(i, floor_boundary(&b.text, gofs))));
             }
             gofs -= b.text.len();
         }
         None
+    }
+
+    /// `p`, moved before the `\r` if it is between the two bytes of a CRLF break
+    /// (a position there splits the break: removing from it keeps the `\r`, and the
+    /// lines below were not moved up).
+    fn off_crlf(&self, p: TextOfs) -> TextOfs {
+        let t = self.blocks.get(p.block).map_or(&b""[..], |b| b.text.as_bytes());
+        if p.ofs > 0 && t.get(p.ofs - 1) == Some(&b'\r') && t.get(p.ofs) == Some(&b'\n') {
+            TextOfs::new(p.block, p.ofs - 1)
+        } else {
+            p
+        }
     }
 
     fn last_pos(&self) -> TextOfs {
@@ -509,6 +521,22 @@ impl StyleEdit {
             }
         }
         self.effects.invalidate = true;
+    }
+
+    /// Place the blocks after `from` below each other again.
+    fn restack(&mut self, env: &mut dyn EditEnv, from: usize) {
+        let mut moved = false;
+        for i in from + 1..self.blocks.len() {
+            let y = self.blocks[i - 1].ypos + self.blocks[i - 1].height;
+            if self.blocks[i].ypos != y {
+                self.blocks[i].ypos = y;
+                moved = true;
+                self.blocks[i].content_moved(env);
+            }
+        }
+        if moved {
+            self.effects.invalidate = true;
+        }
     }
 
     /// TB: TBBlock::SetSize
@@ -643,7 +671,7 @@ impl StyleEdit {
 
     /// TB: TBSelection::Select(start, stop)
     pub fn select(&mut self, start: TextOfs, stop: TextOfs) {
-        self.selection = Some((start, stop));
+        self.selection = Some((self.off_crlf(start), self.off_crlf(stop)));
         self.correct_selection_order();
         self.effects.invalidate = true;
     }
@@ -749,6 +777,9 @@ impl StyleEdit {
         };
         self.merge_block(env, stop_block);
         self.merge_block(env, start.block);
+        // Blocks were removed: the ones below move up (a merge or a layout that
+        // changed a height did that, but not every removal ends in one).
+        self.restack(env, start.block);
         self.place_caret(env, start.block, start.ofs as isize, true, false);
         self.caret.wanted_x = self.caret.x;
         self.select_nothing();
@@ -826,6 +857,15 @@ impl StyleEdit {
         } else {
             pos.ofs = prev_boundary(text, pos.ofs);
         }
+        // Embedded content (a style tag, a widget) is stepped over whole, as a click
+        // puts the caret beside it: typing inside a tag broke it (TB moved into it).
+        let inside = self.blocks[pos.block]
+            .fragments
+            .iter()
+            .find(|f| f.is_embedded() && f.ofs < pos.ofs && pos.ofs < f.ofs + f.len);
+        if let Some(f) = inside {
+            pos.ofs = if forward { f.ofs + f.len } else { f.ofs };
+        }
         self.place_caret(env, pos.block, pos.ofs as isize, true, forward)
     }
 
@@ -837,14 +877,16 @@ impl StyleEdit {
         let fi = block.find_fragment_at(p.x, p.y - block.ypos);
         let f = &block.fragments[fi];
         let ofs = f.ofs + block.char_ofs(&cfg, env, f, p.x - f.xpos);
-        if !self.place_caret(env, bi, ofs as isize, true, false) {
-            return false;
-        }
+        let moved = self.place_caret(env, bi, ofs as isize, true, false);
+        // The offset where a wrapped line ends is also where the next begins: show
+        // the caret on the line that was clicked, also when the offset is the same
+        // (TB returned before this when it was, so the caret stayed on the other line).
         if self.caret_fragment() != fi {
             self.caret.prefer_first = !self.caret.prefer_first;
-            self.place_caret(env, bi, ofs as isize, true, false);
+            self.update_caret_pos(env);
+            return true;
         }
-        true
+        moved
     }
 
     /// TB: TBCaret::Place(TB_CARET_POS)
@@ -968,6 +1010,15 @@ impl StyleEdit {
             self.effects.changed = !was_empty;
             return;
         }
+        // Lone carriage returns become line feeds, as in `insert_text`: undo inserts
+        // through that, and a lone CR in front of a line feed would make them one.
+        let normalized;
+        let text = if has_lone_cr(text) {
+            normalized = normalize_lone_cr(text);
+            normalized.as_str()
+        } else {
+            text
+        };
         self.insert_in_block(env, 0, 0, text, true);
         self.place_caret(env, 0, 0, true, false);
         self.caret.wanted_x = self.caret.x;
@@ -1030,6 +1081,10 @@ impl StyleEdit {
         if !self.multiline {
             return;
         }
+        // Without the selection first: what is the open end depends on it (TB decided
+        // before removing it, so Enter over a selection at the end put the caret
+        // before the new break).
+        self.remove_selection(env);
         // At the end of a last line without a line break, two are needed: one to end
         // the line and one for the new, empty line.
         let block = &self.blocks[self.caret.pos.block];

@@ -211,6 +211,15 @@ After the font work the whole code base was reviewed again by seven independent 
     - Saturating arithmetic on host values in the scroller's timers, pan detection, `default_arrange`, rect animations (interpolated in f64), `Config::for_dpi`, `Rect::union`/`move_in`/`center_in`, `Edges` sums and the debug highlights.
     - `math::round` rounds from the fraction (0.49999997 gave 1, odd integers above 2^23 went up by one), `sqrt` handles subnormals, `powi` takes `i32::MIN`.
 
+70. **Text editing** (several of these were TB's behaviour too):
+    - **A position between the `\r` and `\n` of a CRLF is read as before the break** (`select`, `select_global`, global offsets): a selection starting there kept the `\r` when deleted, left the lines below at their old height, and typing over it put the text on the wrong side of the CR. Multi-block removals restack the blocks below.
+    - Enter over a selection decides whether it is at the open end after removing the selection (TB before: Enter over a selection reaching the end put the caret before the new break).
+    - Lone CRs become LF in `set_text` too (deviation 54 did it in `insert_text` only), so undo restores what was there.
+    - A wrapped line that is not cut is as wide as all of it (TB took the width at its last break point, so right-aligned text ending in a closing quote ran past the edge, and an adapt-to-content field was too narrow).
+    - An adapt-to-content field with no width yet measures with a trial layout also when not wrapping (centred and right-aligned fields measured 0 wide and never got a width).
+    - A click at the start of a wrapped line shows the caret there also when the offset did not change; a point below the last line counts as on it, so Down on the last line keeps the column instead of jumping into the line; the arrow keys step over embedded content (style tags) whole; password fields draw nothing for line breaks.
+    - Tests: `review_edit_2.rs`, and `review_edit_fuzz_2.rs` (the randomized test with more operations, CRLF-interior selections and lone CRs).
+
 ### Review (2026-11-17)
 
 After M8 the whole code base was reviewed by six independent readers, one per area (core tree and dispatch; resources, layout and skin; rendering and backends; widgets; text editing; the M8 code), each asked to confirm its findings with failing tests. They reported 65 findings; all but the ones listed below are fixed, and their tests are in the suite (`tests/review_*.rs` in the core, `tests/review.rs` in the TrueType crate and the font tool, `tests/input_quirks.rs` in the miniquad crate), including a re-entrancy fuzzer for the core and a randomized test of `StyleEdit` against a plain `String`. Nothing was found in the renderer, painter, atlas, glyph cache or software renderer.

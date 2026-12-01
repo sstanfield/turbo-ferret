@@ -323,6 +323,7 @@ impl Block {
                 // The last allowed break point before the overflow.
                 let mut allowed_last = None;
                 let mut line_xpos = first_line_indentation;
+                let mut cut = false;
                 line_width = 0;
                 for i in first..n {
                     // The x is needed for tab widths.
@@ -331,6 +332,7 @@ impl Block {
                     if line_xpos + w > cfg.layout_width {
                         if let Some(a) = allowed_last {
                             last = a;
+                            cut = true;
                             break;
                         }
                     }
@@ -341,7 +343,10 @@ impl Block {
                     }
                     line_xpos += w;
                 }
-                if allowed_last.is_none() {
+                // A line that is not cut is as wide as all of it, also what follows
+                // its last break point (TB took the width at that point, so a line
+                // ending in a closing quote measured short).
+                if !cut {
                     line_width = line_xpos;
                 }
             } else {
@@ -411,6 +416,12 @@ impl Block {
 
     /// The fragment at a point in the block. TB: TBBlock::FindFragment(x, y)
     pub fn find_fragment_at(&self, x: i32, y: i32) -> usize {
+        // Below the last line counts as on it, so the x still decides (TB gave the
+        // last fragment, whatever the x: Down on the last line jumped into it).
+        let y = match self.fragments.last() {
+            Some(l) => y.min(l.line_ypos + l.line_height - 1),
+            None => y,
+        };
         for (i, f) in self.fragments.iter().enumerate() {
             if y < f.line_ypos + f.line_height {
                 if x < f.xpos + f.width {
@@ -548,7 +559,9 @@ impl Block {
                 continue;
             }
             let color = props.color;
-            if se.password {
+            if se.password && f.is_break {
+                // A line break shows nothing (bullets for it would tell its kind).
+            } else if se.password {
                 let cw = p.string_width(font, CHAR_PASSWORD);
                 for i in 0..self.str(f).chars().count() as i32 {
                     p.draw_string(Point::new(x + i * cw, y), font, color, CHAR_PASSWORD);
