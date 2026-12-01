@@ -447,6 +447,13 @@ impl InputAdapter {
     }
 
     /// TB: cursor_position_callback
+    /// Note where the pointer is without telling the `Ui`, for a host that handles
+    /// a move itself (the demo's touch emulation): the wheel and dropped files are
+    /// delivered at the last position the adapter knows.
+    pub fn set_pointer(&mut self, x: f32, y: f32) {
+        self.pointer = to_point(x, y);
+    }
+
     pub fn mouse_motion_event(&mut self, ui: &mut Ui, x: f32, y: f32) {
         self.pointer = to_point(x, y);
         ui.pointer_move(self.pointer, self.mods);

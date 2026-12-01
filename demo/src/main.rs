@@ -76,7 +76,10 @@ impl EventHandler for Stage {
 
     fn mouse_motion_event(&mut self, x: f32, y: f32) {
         self.tick();
-        if !self.demo.finger_move(point(x, y), self.input.modifiers()) {
+        if self.demo.finger_move(point(x, y), self.input.modifiers()) {
+            // The wheel still goes where the mouse is.
+            self.input.set_pointer(x, y);
+        } else {
             self.input.mouse_motion_event(&mut self.demo.ui, x, y);
         }
     }

@@ -461,6 +461,7 @@ impl MiniquadRenderer {
         ctx.apply_pipeline(pipeline);
         ctx.apply_uniforms(UniformsSource::table(&Uniforms { transform: ortho(viewport) }));
         counting.uploads += 1;
+        let mut last_ib = None;
         for c in &batch.cmds {
             let Some((x, y, w, h)) = scissor(c.clip, viewport) else { continue };
             // Commands only reference live bitmaps: update/destroy submit first.
@@ -477,8 +478,18 @@ impl MiniquadRenderer {
             ctx.apply_scissor_rect(x, y, w, h);
             ctx.apply_bindings_from_slice(&[vb], ib, &[tex]);
             ctx.draw(0, indices.len() as i32, 1);
+            last_ib = Some(ib);
             counting.draw_calls += 1;
             counting.quads += c.count;
+        }
+        // Leave the white texture bound, never a bitmap's. miniquad 0.4.11 caches the
+        // texture bound to each unit and `delete_texture` does not clear that cache:
+        // a bitmap texture deleted while still cached, followed by a new texture that
+        // gets the freed GL name, would be skipped by the cache, so its storage went
+        // to the texture bound before (it then drew black). The white texture lives
+        // until the renderer is dropped.
+        if let Some(ib) = last_ib {
+            ctx.apply_bindings_from_slice(&[vb], ib, &[*white]);
         }
         // Leave the scissor open for whatever the app draws next.
         ctx.apply_scissor_rect(0, 0, viewport.w, viewport.h);

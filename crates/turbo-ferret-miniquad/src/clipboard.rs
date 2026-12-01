@@ -99,7 +99,9 @@ mod system {
     use super::SystemText;
 
     pub fn set(text: &str) {
-        miniquad::window::clipboard_set(text);
+        // miniquad makes a C string of it on the web and Android, which panics on a
+        // NUL: the text goes up to the first one (C would read no further anyway).
+        miniquad::window::clipboard_set(super::before_nul(text));
     }
 
     /// miniquad answers `None` both for an empty clipboard and for a platform
@@ -168,5 +170,21 @@ mod tests {
         if let SystemText::Text(t) = before {
             system::set(&t);
         }
+    }
+}
+
+/// `text` up to its first NUL character.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn before_nul(text: &str) -> &str {
+    text.split('\0').next().unwrap_or("")
+}
+
+#[cfg(test)]
+mod nul_tests {
+    #[test]
+    fn text_is_cut_at_a_nul() {
+        assert_eq!(super::before_nul("ab\0cd"), "ab");
+        assert_eq!(super::before_nul("abc"), "abc");
+        assert_eq!(super::before_nul("\0"), "");
     }
 }

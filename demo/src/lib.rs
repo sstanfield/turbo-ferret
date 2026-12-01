@@ -44,8 +44,9 @@ impl Widget for MessageSink {
         if msg.id == tbid!("new button") {
             // data: [the parent's id, the button number]
             if let Some([parent, i]) = msg.data.as_array() {
-                let root = cx.root();
-                if let Some(target) = cx.find(root, TbId(parent.as_int() as u32)) {
+                // In this window, not the first one with such an id. TB:
+                // ScrollContainerWindow::OnMessageReceived
+                if let Some(target) = cx.find(win, TbId(parent.as_int() as u32)) {
                     add_remove_button(cx, target, i.as_int());
                 }
             }
@@ -348,6 +349,19 @@ impl UiListener for DemoListener {
             let value = ev.value.clone().unwrap_or(Value::Null);
             return self.on_changed(ui, target, id, &value);
         }
+        // Esc closes a demo window as its close button would (popups, menus and
+        // message windows handle Esc themselves). TB: DemoWindow::OnEvent
+        if ev.kind == EventKind::KeyDown && ev.special == SpecialKey::Esc {
+            let win = ui.parent_window(target).filter(|&w| ui.get::<Window>(w).is_some());
+            if let Some(w) = win {
+                if ui.find(w, tbid!("msg-sink")).is_some() {
+                    confirm_close_main(ui, w);
+                } else if let Some(close) = ui.find(w, tbid!("TBWindow.close")) {
+                    ui.invoke_event(Event::new(EventKind::Click, close));
+                }
+                return true;
+            }
+        }
         if ev.kind != EventKind::Click {
             return false;
         }
@@ -387,11 +401,7 @@ impl UiListener for DemoListener {
         } else if id == tbid!("TBWindow.close") && win.is_some_and(|w| ui.find(w, tbid!("msg-sink")).is_some()) {
             // The main window asks before it closes (the click does not reach the
             // window, so it stays open).
-            let mut settings = MessageSettings::new(MessageButtons::YesNo, tbid!("Icon48"));
-            settings.dimmer = true;
-            settings.styling = true;
-            let text = "Really <color #0794f8>close</color> the window?";
-            ui.show_message(win.unwrap_or(root), tbid!("confirm_close_dialog"), "Are you sure?", text, &settings);
+            confirm_close_main(ui, win.unwrap_or(root));
         } else if id == tbid!("confirm_close_dialog") {
             if ev.ref_id == tbid!("TBMessageWindow.yes") {
                 // The message window's events go on through its target: the window
@@ -475,6 +485,8 @@ impl UiListener for DemoListener {
             }
         } else if id == tbid!("new buttons delayed") {
             let parent_id = parent.and_then(|p| ui.node(p)).map(|p| p.id());
+            // To this window's receiver, which finds the target in this window.
+            let sink = win.and_then(|w| ui.find_as::<MessageSink>(w, tbid!("scroll-sink")));
             if let (Some(sink), Some(parent_id)) = (sink, parent_id) {
                 for i in 0..data.as_int() {
                     let d = Value::Array(Rc::from([Value::Int(parent_id.0 as i32), Value::Int(i)]));
@@ -598,6 +610,10 @@ pub fn open_scroll_container_window(ui: &mut Ui, sources: &Sources) -> Option<Wi
         let source: SourceRef = sources.advanced.clone();
         ui.with_widget::<SelectDropdown, _>(d, |d, cx| d.set_source(cx, Some(source)));
     }
+    // The window's own receiver of its delayed messages (TB's window got them).
+    let sink = ui.add(w, MessageSink);
+    ui.set_id(sink, tbid!("scroll-sink"));
+    ui.set_visibility(sink, Visibility::Gone);
     Some(w)
 }
 
@@ -618,12 +634,32 @@ pub fn open_page_window(ui: &mut Ui) -> Option<WidgetId> {
 }
 
 /// Slide a window in from the left (and fade it in). TB: AnimationsWindow::Animate
+/// Ask whether to close the main window. TB: MainWindow::OnEvent (TBWindow.close)
+fn confirm_close_main(ui: &mut Ui, main: WidgetId) {
+    let mut settings = MessageSettings::new(MessageButtons::YesNo, tbid!("Icon48"));
+    settings.dimmer = true;
+    settings.styling = true;
+    let text = "Really <color #0794f8>close</color> the window?";
+    ui.show_message(main, tbid!("confirm_close_dialog"), "Are you sure?", text, &settings);
+}
+
+/// TB: AnimationsWindow::Animate (with the window's curve, duration and fade)
 fn animate_window(ui: &mut Ui, w: WidgetId) {
     ui.abort_animations_for(w);
+    // In TB's order of ANIMATION_CURVE.
+    const CURVES: [Curve; 5] = [Curve::Linear, Curve::SlowDown, Curve::SpeedUp, Curve::Bezier, Curve::Smooth];
+    let curve = ui
+        .find(w, tbid!("curve"))
+        .and_then(|c| CURVES.get(usize::try_from(ui.value(c).as_int()).ok()?).copied())
+        .unwrap_or(Curve::Linear);
+    let duration = ui.find(w, tbid!("duration")).map_or(500, |d| ui.value(d).as_int().clamp(0, 100_000) as u32);
+    let fade = ui.find(w, tbid!("fade")).is_none_or(|f| ui.value(f).as_int() != 0);
     let r = ui.rect(w);
     let from = r.offset(-r.x - r.w, 0);
-    ui.animate(AnimSpec::rect(w, from, r).curve(Curve::SlowDown).duration(500));
-    ui.animate(AnimSpec::opacity(w, ALMOST_ZERO_OPACITY, 1.0).curve(Curve::SlowDown).duration(500));
+    ui.animate(AnimSpec::rect(w, from, r).curve(curve).duration(duration));
+    if fade {
+        ui.animate(AnimSpec::opacity(w, ALMOST_ZERO_OPACITY, 1.0).curve(Curve::SlowDown).duration(duration));
+    }
 }
 
 /// Create a window and fill it from a resource file, using its `WindowInfo` for the
@@ -730,19 +766,25 @@ impl Demo {
             sources: sources.clone(),
         }));
         ui.create_bound_value(tbid!("continous-repaint"), ValueKind::Int);
-        let main = open_main_window(&mut ui);
-        // TB's demo starts with these windows open too.
-        open_text_window(&mut ui);
-        open_list_window(&mut ui, &sources);
-        open_advanced_list_window(&mut ui, &sources);
-        open_resource_window(&mut ui, "demo01/ui_resources/test_tabcontainer01.tb.txt");
+        // The first windows are there at once, without their opening animations.
+        // TB: DemoApplication::Init (TBAnimationBlocker)
+        let main = ui.block_animations(|ui| {
+            let main = open_main_window(ui);
+            // TB's demo starts with these windows open too.
+            open_text_window(ui);
+            open_list_window(ui, &sources);
+            open_advanced_list_window(ui, &sources);
+            open_resource_window(ui, "demo01/ui_resources/test_tabcontainer01.tb.txt");
+            main
+        });
         if let Some(m) = main {
+            // TB: MainWindow::MainWindow (SetOpacity(0.97f))
+            ui.set_opacity(m, 0.97);
             ui.activate_window(m);
         }
         Demo { ui, main, sources, frame_counter, touching: false, drop_bitmaps }
     }
 
-    /// One frame of host work: time, update, and whether to repaint.
     /// Call before painting, outside a render pass: does what was asked of the
     /// renderer since (the "test context lost" button destroys every bitmap, which
     /// the next paint creates again).
@@ -752,6 +794,7 @@ impl Demo {
         }
     }
 
+    /// One frame of host work: time, update, and whether to repaint.
     pub fn frame(&mut self, now_ms: u64) -> bool {
         self.ui.set_time(now_ms);
         self.ui.update();

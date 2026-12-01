@@ -199,3 +199,12 @@ fn focus_lost_forgets_held_modifier_keys() {
     input.key_up_event(&mut ui, KeyCode::LeftShift, NONE);
     assert_eq!(input.modifiers(), Modifiers::NONE);
 }
+
+/// A host that handles a move itself (the demo's touch emulation) still notes the
+/// position, so the wheel goes where the mouse is (review 2026-12-01).
+#[test]
+fn set_pointer_moves_the_wheel_position() {
+    let mut input = InputAdapter::new();
+    input.set_pointer(120.0, 45.0);
+    assert_eq!(input.pointer(), turbo_ferret::Point::new(120, 45));
+}
