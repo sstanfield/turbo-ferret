@@ -70,10 +70,6 @@ impl PopupAlignment {
             Some(p) => {
                 (x, y) = (p.x, p.y);
                 (avoid_w, avoid_h) = (self.pos_offset.x, self.pos_offset.y);
-                // Make sure it is in view horizontally.
-                if vertical {
-                    x = x.clamp(0, (rs.w - w).max(0));
-                }
             }
             None => {
                 let p = ui.to_root(target, Point::ZERO);
@@ -113,16 +109,31 @@ impl PopupAlignment {
                     0
                 }
             }
+            // The same sideways (deviation 78: TB went to the other side
+            // regardless, out of the root).
             Align::Right => {
-                x = if x + avoid_w + w > rs.w { x - w } else { x + avoid_w };
-                y = y.min(rs.h - h);
+                x = if x + avoid_w + w <= rs.w {
+                    x + avoid_w
+                } else if x - w >= 0 {
+                    x - w
+                } else {
+                    rs.w - w
+                }
             }
             _ => {
-                x = if x - w < 0 { x + avoid_w } else { x - w };
-                y = y.min(rs.h - h);
+                x = if x - w >= 0 {
+                    x - w
+                } else if x + avoid_w + w <= rs.w {
+                    x + avoid_w
+                } else {
+                    0
+                }
             }
         }
-        // In the root vertically (deviation 72).
+        // In the root both ways (deviations 72 and 78), and never wider than it (a
+        // target wider than the root made it so).
+        let w = w.min(rs.w);
+        x = x.clamp(0, (rs.w - w).max(0));
         y = y.clamp(0, (rs.h - h).max(0));
         Rect::new(x, y, w, h)
     }

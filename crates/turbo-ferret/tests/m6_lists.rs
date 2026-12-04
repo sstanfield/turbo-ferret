@@ -477,6 +477,41 @@ fn popup_alignment_keeps_the_popup_in_the_root() {
     assert_eq!(at(&mut ui, Rect::ZERO, a), Rect::new(50, 0, 100, 600));
 }
 
+/// Deviation 78: TB kept a popup in the root only at a point aligned below or
+/// above; next to a target near the side, or beside one with no room on either
+/// side, it went out of the root sideways.
+#[test]
+fn popup_alignment_keeps_the_popup_in_the_root_sideways() {
+    let mut ui = ui();
+    let root = ui.root();
+    let t = ui.add(root, Plain);
+    let popup = ui.create(Plain);
+    ui.set_layout_params(popup, Some(LayoutParams::fixed(100, 50)));
+    let at = |ui: &mut Ui, target: Rect, a: PopupAlignment| {
+        ui.set_rect(t, target);
+        a.aligned_rect(ui, popup, t)
+    };
+    // Below a target at the right edge: moved left into view.
+    assert_eq!(at(&mut ui, Rect::new(750, 10, 40, 20), PopupAlignment::default()), Rect::new(700, 30, 100, 50));
+    assert_eq!(at(&mut ui, Rect::new(750, 300, 40, 20), PopupAlignment::new(Align::Top)), Rect::new(700, 250, 100, 50));
+    // A target partly left of the root.
+    assert_eq!(at(&mut ui, Rect::new(-30, 10, 60, 20), PopupAlignment::default()), Rect::new(0, 30, 100, 50));
+    // Beside a target with room on neither side: against the edge of the side
+    // asked for (TB went to `x - w`, left of the root).
+    let wide = Rect::new(50, 10, 700, 20);
+    assert_eq!(at(&mut ui, wide, PopupAlignment::new(Align::Right)), Rect::new(700, 10, 100, 50));
+    assert_eq!(at(&mut ui, wide, PopupAlignment::new(Align::Left)), Rect::new(0, 10, 100, 50));
+    // Beside a point near the right edge, with `pos_offset` to keep clear: left of
+    // it when there is room.
+    let a = PopupAlignment { pos_offset: Point::new(10, 0), ..PopupAlignment::at(Point::new(750, 100), Align::Right) };
+    assert_eq!(at(&mut ui, Rect::ZERO, a), Rect::new(650, 100, 100, 50));
+    // A target wider than the root does not make the popup wider than the root.
+    assert_eq!(at(&mut ui, Rect::new(-100, 10, 1000, 20), PopupAlignment::default()), Rect::new(0, 30, 800, 50));
+    // A popup wider than the root: as wide as the root, from its left.
+    ui.set_layout_params(popup, Some(LayoutParams::fixed(900, 50)));
+    assert_eq!(at(&mut ui, Rect::new(400, 10, 60, 20), PopupAlignment::new(Align::Right)), Rect::new(0, 10, 800, 50));
+}
+
 #[test]
 fn menu_with_sub_menus_reports_through_the_top_menu() {
     let mut ui = ui();

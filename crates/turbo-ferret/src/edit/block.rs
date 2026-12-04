@@ -47,6 +47,9 @@ pub struct Fragment {
     is_tab: bool,
     /// The width was measured in this layout pass (TB: is_width_valid).
     width_valid: bool,
+    /// A piece of a word too wide for its line, which goes on in the next
+    /// fragment (deviation 79). The pieces are one word again at the next layout.
+    joined: bool,
     pub content: Option<Content>,
 }
 
@@ -63,6 +66,11 @@ impl Fragment {
     }
     pub fn is_embedded(&self) -> bool {
         self.content.is_some()
+    }
+    /// A word (or a word-breaking character) that may be broken if it is wider
+    /// than its line.
+    fn is_word(&self) -> bool {
+        self.len > 0 && !self.is_break && !self.is_space && !self.is_tab && self.content.is_none()
     }
 }
 
@@ -149,6 +157,7 @@ impl Block {
             is_space: len > 0 && is_space(first),
             is_tab: len > 0 && first == b'\t',
             width_valid: false,
+            joined: false,
             content: None,
         }
     }
@@ -301,6 +310,8 @@ impl Block {
                     break;
                 }
             }
+        } else {
+            self.join_pieces();
         }
         // Before the first resize there is no space; the layout comes with it.
         if cfg.layout_width <= 0 && cfg.size_affects_layout {
@@ -311,7 +322,7 @@ impl Block {
         }
         let old_line_width_max = self.line_width_max;
         self.line_width_max = 0;
-        let n = self.fragments.len();
+        let mut n = self.fragments.len();
         let mut line_ypos = 0;
         let mut first_line_indentation = 0;
         let mut first = 0;
@@ -324,6 +335,9 @@ impl Block {
                 let mut allowed_last = None;
                 let mut line_xpos = first_line_indentation;
                 let mut cut = false;
+                // A word that overflows a line with no break point before it, and
+                // where its line starts.
+                let mut overflow = None;
                 line_width = 0;
                 for i in first..n {
                     // The x is needed for tab widths.
@@ -335,13 +349,40 @@ impl Block {
                             cut = true;
                             break;
                         }
+                        if self.fragments[i].is_word() {
+                            overflow = Some((i, line_xpos));
+                            break;
+                        }
                     }
                     let f = &self.fragments[i];
-                    if self.allow_break_after(f) && (i + 1 >= n || self.allow_break_before(&self.fragments[i + 1])) {
+                    if !f.joined
+                        && self.allow_break_after(f)
+                        && (i + 1 >= n || self.allow_break_before(&self.fragments[i + 1]))
+                    {
                         allowed_last = Some(i);
                         line_width = line_xpos + w;
                     }
                     line_xpos += w;
+                }
+                // Break the word where the line ends (deviation 79: TB left it
+                // whole, out of the field). An empty line takes one character at
+                // least; a line with something before the word may end before it.
+                if let Some((i, x)) = overflow {
+                    let mut k = self.fitting_prefix(cfg, env, i, cfg.layout_width - x);
+                    if k == 0 && i == first {
+                        k = next_boundary(self.str(&self.fragments[i]), 0);
+                    }
+                    if k == 0 {
+                        last = i - 1;
+                        line_width = x;
+                    } else {
+                        if k < self.fragments[i].len {
+                            n += self.split_fragment(i, k);
+                        }
+                        last = i;
+                        line_width = x + self.measure_fragment(cfg, env, i);
+                    }
+                    cut = true;
                 }
                 // A line that is not cut is as wide as all of it, also what follows
                 // its last break point (TB took the width at that point, so a line
@@ -403,6 +444,74 @@ impl Block {
             first = last + 1;
         }
         Some((old_line_width_max, self.line_width_max, line_ypos))
+    }
+
+    /// Merges the pieces of words broken in the last layout (deviation 79).
+    fn join_pieces(&mut self) {
+        if !self.fragments.iter().any(|f| f.joined) {
+            return;
+        }
+        let mut out: Vec<Fragment> = Vec::with_capacity(self.fragments.len());
+        for f in self.fragments.drain(..) {
+            match out.last_mut() {
+                Some(p) if p.joined => {
+                    p.len += f.len;
+                    p.joined = f.joined;
+                }
+                _ => out.push(f),
+            }
+        }
+        self.fragments = out;
+    }
+
+    /// The bytes of fragment `i` (a word) from its start that fit in `avail`, at a
+    /// character border.
+    fn fitting_prefix(&self, cfg: &LayoutCfg, env: &mut dyn EditEnv, i: usize, avail: i32) -> usize {
+        let font = cfg.font;
+        let s = self.str(&self.fragments[i]);
+        let mut measure = |t: &str| env.string_width(font, t);
+        // The widths of longer prefixes do not shrink: the largest that fits, by
+        // halves (a long word is measured a few times, not once per character).
+        let ends: Vec<usize> = s.char_indices().map(|(b, c)| b + c.len_utf8()).collect();
+        let (mut lo, mut hi) = (0, ends.len());
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if Block::string_width(cfg, &mut measure, &s[..ends[mid - 1]]) <= avail {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        if lo == 0 { 0 } else { ends[lo - 1] }
+    }
+
+    /// Cuts word fragment `i` after `at` bytes; the rest goes in pieces of a few
+    /// lines' worth of characters at most, so that each line after measures what
+    /// it may take and not the whole rest of a long word. Every piece but the last
+    /// is `joined` to the next. Returns how many fragments were added.
+    fn split_fragment(&mut self, i: usize, at: usize) -> usize {
+        let (ofs, len, joined) = (self.fragments[i].ofs, self.fragments[i].len, self.fragments[i].joined);
+        let chunk = 2 * self.text[ofs..ofs + at].chars().count() + 8;
+        let end = ofs + len;
+        let mut pieces = Vec::new();
+        let mut start = ofs + at;
+        while start < end {
+            let stop = self.text[start..end].char_indices().nth(chunk).map_or(end, |(b, _)| start + b);
+            let mut p = self.new_fragment(start, stop - start);
+            p.joined = true;
+            pieces.push(p);
+            start = stop;
+        }
+        if let Some(p) = pieces.last_mut() {
+            p.joined = joined;
+        }
+        let f = &mut self.fragments[i];
+        f.len = at;
+        f.joined = true;
+        f.width_valid = false;
+        let added = pieces.len();
+        self.fragments.splice(i + 1..i + 1, pieces);
+        added
     }
 
     /// The fragment at byte offset `ofs`. At a border, `prefer_first` chooses the

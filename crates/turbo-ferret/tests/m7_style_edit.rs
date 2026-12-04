@@ -244,11 +244,16 @@ fn settext_insert_linebreaks_move() {
 
 #[test]
 fn multiline_overflow_1() {
-    // A long line without an allowed break position does not wrap.
+    // A long line without an allowed break position does not wrap (TB); since
+    // deviation 79 it breaks where the line ends.
     let (mut se, mut env) = setup();
     se.set_layout_size(&mut env, 200, 1000, false);
     let line = "this_is_a_long_line_that_should_not_wrap";
     se.set_text(&mut env, &format!("{line}\n{line}"), CaretPos::End);
+    assert_eq!(se.content_height(), LH * 4);
+    assert_eq!(se.content_width(), 200);
+    // Without wrapping it is one line.
+    se.set_wrapping(&mut env, false);
     assert_eq!(se.content_height(), LH * 2);
     assert_eq!(se.content_width(), line.len() as i32 * CW);
 }
@@ -281,6 +286,55 @@ fn wrapping_and_indentation() {
     let b = &se.blocks()[0];
     let last = b.fragments.last().unwrap();
     assert_eq!((b.str(last), last.line_ypos, last.xpos), ("bbbb", LH, 2 * CW));
+}
+
+/// Deviation 79: a word wider than the line is broken where the line ends (TB
+/// left it whole: it ran out of the field sideways). It goes to a line of its
+/// own first, as a browser's `overflow-wrap: break-word` does.
+#[test]
+fn a_word_wider_than_the_line_is_broken() {
+    let (mut se, mut env) = setup();
+    se.set_layout_size(&mut env, 100, 1000, false);
+    let lines = |se: &StyleEdit| -> Vec<(String, i32, i32)> {
+        let b = &se.blocks()[0];
+        b.fragments.iter().map(|f| (b.str(f).to_string(), f.line_ypos, f.xpos)).collect()
+    };
+    let word = "abcdefghijklmnopqrstuvwxy";
+    se.set_text(&mut env, word, CaretPos::Beginning);
+    let l = |s: &str, line: i32| (s.to_string(), line * LH, 0);
+    assert_eq!(lines(&se), [l("abcdefghij", 0), l("klmnopqrst", 1), l("uvwxy", 2)]);
+    assert_eq!(se.content_height(), 3 * LH);
+    assert_eq!(se.content_width(), 100);
+    // The text is unchanged, and a point on the second line is in it.
+    assert_eq!(se.text(), word);
+    se.place_caret_at_point(&mut env, Point::new(22, LH + 5));
+    assert_eq!(se.caret_global_ofs(), 12);
+    se.select_all();
+    assert_eq!(se.selected_text(), word);
+    // Wider: one line again, one fragment.
+    se.set_layout_size(&mut env, 300, 1000, false);
+    assert_eq!(lines(&se), [(word.to_string(), 0, 0)]);
+    se.set_layout_size(&mut env, 100, 1000, false);
+    assert_eq!(lines(&se).len(), 3);
+
+    // After words that fit, the long one starts a line of its own.
+    se.set_text(&mut env, "xx abcdefghijklm", CaretPos::Beginning);
+    let got: Vec<(String, i32)> = lines(&se).into_iter().map(|(s, y, _)| (s, y)).collect();
+    let want = [("xx", 0), (" ", 0), ("abcdefghij", LH), ("klm", 2 * LH)];
+    assert_eq!(got, want.map(|(s, y)| (s.to_string(), y)));
+    // Typed at its end, the word is laid out again.
+    se.place_caret_at(&mut env, CaretPos::End);
+    typed(&mut se, &mut env, "nopqrstuvwxyz");
+    assert_eq!(se.text(), "xx abcdefghijklmnopqrstuvwxyz");
+    assert_eq!(se.content_height(), 4 * LH);
+
+    // Several bytes to a character: broken between characters.
+    se.set_text(&mut env, &"é".repeat(25), CaretPos::Beginning);
+    assert_eq!(lines(&se), [l(&"é".repeat(10), 0), l(&"é".repeat(10), 1), l(&"é".repeat(5), 2)]);
+    // Narrower than one character: a character a line.
+    se.set_layout_size(&mut env, 5, 1000, false);
+    se.set_text(&mut env, "abc", CaretPos::Beginning);
+    assert_eq!(lines(&se), [l("a", 0), l("b", 1), l("c", 2)]);
 }
 
 #[test]

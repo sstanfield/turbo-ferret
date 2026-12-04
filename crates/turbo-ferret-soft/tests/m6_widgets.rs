@@ -164,3 +164,28 @@ fn message_window_golden() {
     let r = render(&mut ui, size);
     assert_golden("message_window", &r);
 }
+
+/// Deviation 79: a word wider than the message (a hash, a path without a slash)
+/// breaks where the line ends, inside the window; TB let it run out of the text
+/// sideways.
+#[test]
+fn message_window_breaks_a_long_word_golden() {
+    let size = Size::new(300, 200);
+    let mut ui = ui(size);
+    let root = ui.root();
+    let settings = MessageSettings::new(MessageButtons::Ok, TbId::NONE);
+    let text = "No such font:\nPatterSansMonoExtraCondensedSemiBoldItalicNerdFontComplete.ttf";
+    let win = ui.block_animations(|ui| ui.show_message(root, tbid!("m"), "Font", text, &settings)).unwrap();
+    ui.update();
+    // The text stays inside the window, which stays inside the root.
+    let wr = ui.rect(win);
+    assert!(wr.x >= 0 && wr.x + wr.w <= size.w, "{wr:?}");
+    let field = ui.get::<MessageWindow>(win).and_then(|m| m.text_field()).unwrap();
+    let e = ui.get::<EditField>(field).unwrap();
+    assert!(e.style_edit().blocks().len() >= 2);
+    let widest = e.style_edit().blocks().iter().map(|b| b.line_width_max).max().unwrap();
+    let fr = ui.rect(field);
+    assert!(widest <= fr.w, "text {widest} wide in a field {} wide", fr.w);
+    let r = render(&mut ui, size);
+    assert_golden("message_window_long_word", &r);
+}

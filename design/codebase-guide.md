@@ -226,6 +226,10 @@ tool disagree.
   next block. `review_edit_fuzz.rs` and `review_edit_fuzz_2.rs` (more
   operations, CRLFs, lone CRs) check every operation against a plain `String`;
   run them with `FUZZ_FULL=1` after touching `edit/`.
+- **A block's fragments are the last layout's.** A word wider than its line
+  is cut into fragments marked `joined` (deviation 79), merged again when the
+  next layout starts. Never keep a fragment index across a layout: find the
+  fragment from a byte offset (`find_fragment`), as the caret does.
 - **Numbers from resources and hosts are arbitrary.** Geometry sums saturate
   (`Point`, `Rect`); dimensions are clamped (`MAX_PX`). Use `saturating_*` when
   adding sizes or times.
