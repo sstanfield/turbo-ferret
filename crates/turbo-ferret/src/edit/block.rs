@@ -322,14 +322,19 @@ impl Block {
         }
         let old_line_width_max = self.line_width_max;
         self.line_width_max = 0;
-        let mut n = self.fragments.len();
+        // The fragments not on a line yet, the next one last: a word broken below
+        // puts its pieces here, not in the middle of `fragments`, which would move
+        // all that follows once for every word broken (deviation 79).
+        let mut todo: Vec<Fragment> = core::mem::take(&mut self.fragments);
+        todo.reverse();
+        self.fragments.reserve(todo.len());
         let mut line_ypos = 0;
         let mut first_line_indentation = 0;
-        let mut first = 0;
-        while first < n {
+        while !todo.is_empty() {
+            let first = self.fragments.len();
             // Find the last fragment of the line, with line width and x positions.
             let mut line_width;
-            let mut last = n - 1;
+            let mut last;
             if cfg.wrapping {
                 // The last allowed break point before the overflow.
                 let mut allowed_last = None;
@@ -339,13 +344,14 @@ impl Block {
                 // where its line starts.
                 let mut overflow = None;
                 line_width = 0;
-                for i in first..n {
+                let mut i = first;
+                while let Some(f) = todo.pop() {
+                    self.fragments.push(f);
                     // The x is needed for tab widths.
                     self.fragments[i].xpos = line_xpos;
                     let w = self.measure_fragment(cfg, env, i);
                     if line_xpos + w > cfg.layout_width {
-                        if let Some(a) = allowed_last {
-                            last = a;
+                        if allowed_last.is_some() {
                             cut = true;
                             break;
                         }
@@ -357,13 +363,18 @@ impl Block {
                     let f = &self.fragments[i];
                     if !f.joined
                         && self.allow_break_after(f)
-                        && (i + 1 >= n || self.allow_break_before(&self.fragments[i + 1]))
+                        && todo.last().is_none_or(|next| self.allow_break_before(next))
                     {
                         allowed_last = Some(i);
                         line_width = line_xpos + w;
                     }
                     line_xpos += w;
+                    i += 1;
                 }
+                last = match allowed_last {
+                    Some(a) if cut => a,
+                    _ => self.fragments.len() - 1,
+                };
                 // Break the word where the line ends (deviation 79: TB left it
                 // whole, out of the field). An empty line takes one character at
                 // least; a line with something before the word may end before it.
@@ -383,12 +394,17 @@ impl Block {
                             } else {
                                 first_line_indentation
                             };
-                            n += self.split_fragment(cfg, env, i, k, cfg.layout_width - indentation);
+                            let pieces = self.cut_word(cfg, env, i, k, cfg.layout_width - indentation);
+                            todo.extend(pieces.into_iter().rev());
                         }
                         last = i;
                         line_width = x + self.measure_fragment(cfg, env, i);
                     }
                     cut = true;
+                }
+                // What was looked at past the line's end waits for the next line.
+                while self.fragments.len() > last + 1 {
+                    todo.extend(self.fragments.pop());
                 }
                 // A line that is not cut is as wide as all of it, also what follows
                 // its last break point (TB took the width at that point, so a line
@@ -397,8 +413,10 @@ impl Block {
                     line_width = line_xpos;
                 }
             } else {
+                self.fragments.extend(todo.drain(..).rev());
+                last = self.fragments.len() - 1;
                 line_width = first_line_indentation;
-                for i in first..n {
+                for i in first..=last {
                     self.fragments[i].xpos = line_width;
                     line_width += self.measure_fragment(cfg, env, i);
                 }
@@ -447,7 +465,6 @@ impl Block {
                 first_line_indentation = self.wrap_indentation(cfg, env, f.ofs + f.len);
             }
             line_ypos += adjusted_line_height;
-            first = last + 1;
         }
         Some((old_line_width_max, self.line_width_max, line_ypos))
     }
@@ -524,12 +541,12 @@ impl Block {
         if lo == 0 { 0 } else { ends[lo - 1] }
     }
 
-    /// Cuts word fragment `i` after `at` bytes, and the rest of it into pieces of
-    /// the characters that fit in `avail` (a line after this one), all at once:
-    /// each line after then starts with a piece that fits, and the word costs
-    /// about n log k for k characters a line. Every piece but the last is
-    /// `joined` to the next. Returns how many fragments were added.
-    fn split_fragment(&mut self, cfg: &LayoutCfg, env: &mut dyn EditEnv, i: usize, at: usize, avail: i32) -> usize {
+    /// Cuts word fragment `i` after `at` bytes, and returns the rest of it in
+    /// pieces of the characters that fit in `avail` (a line after this one), all
+    /// at once: each line after then starts with a piece that fits, and the word
+    /// costs about n log k for k characters a line. Every piece but the last is
+    /// `joined` to the next.
+    fn cut_word(&mut self, cfg: &LayoutCfg, env: &mut dyn EditEnv, i: usize, at: usize, avail: i32) -> Vec<Fragment> {
         let (ofs, len, joined) = (self.fragments[i].ofs, self.fragments[i].len, self.fragments[i].joined);
         let mut pieces = Vec::new();
         let mut from = at;
@@ -550,9 +567,7 @@ impl Block {
         f.len = at;
         f.joined = true;
         f.width_valid = false;
-        let added = pieces.len();
-        self.fragments.splice(i + 1..i + 1, pieces);
-        added
+        pieces
     }
 
     /// The fragment at byte offset `ofs`. At a border, `prefer_first` chooses the
