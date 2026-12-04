@@ -251,7 +251,7 @@ An independent reader attacked both with a differential fuzzer (every edit opera
 
 A second pass over the fix (the same differential fuzzer with characters of different widths, and 200,000 lines checked against a greedy reference: no mismatch) found the same fault one level up: **many words wider than the line** were each inserted into the middle of the block's fragments (40,000 hashes in one paragraph: 1.9 s a layout, against 14 ms before 79). The layout now takes the fragments from a stack of those not on a line yet, and a broken word's pieces go on that stack. Test in `review_78_79_2.rs`.
 
-Not changed: a combining mark is split from its base only with a font giving it an advance; kerning between pieces on one line (Turbo Ferret does not kern); a single character wider than what an indentation of half the line leaves overflows, as in TB.
+Not changed: a combining mark is split from its base only with a font giving it an advance; kerning between pieces on one line (Turbo Ferret does not kern); a single character wider than what an indentation of half the line leaves overflows, as in TB. A third pass found nothing (the stack's layout equal to the index loop's on 20,000 cases, fragment by fragment; every case linear: 80,000 hashes in 62 ms). Its nit, left: a block of 200,000 short words lays out in 18 ms against 12 (the fragments are moved a few more times).
 
 Documented, not changed (patter's U-5): a widget listener hears only events whose original target is its widget, not events bubbling through it (`add_widget_listener`'s docs, the codebase guide's "Events").
 
