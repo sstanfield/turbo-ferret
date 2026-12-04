@@ -26,7 +26,14 @@
 //!   PostScript outlines) is refused.
 //! - Character maps of formats 4 and 12 (and 0 and 6) in a Unicode encoding.
 //! - Any font of a `.ttc` collection ([`Font::collection_len`],
-//!   [`Font::parse_index`]). [`TtfBackend`] opens the first.
+//!   [`Font::parse_index`]). [`TtfBackend`] opens the first of a file it loads;
+//!   another, parsed by the application, is given to it with
+//!   [`TtfBackend::add_font`].
+//! - Bytes shared, not copied ([`Font::parse_shared`], [`SharedBytes`]): the faces
+//!   of one collection over one buffer, or a font over a mapping of its file that the
+//!   application made (this crate has no `unsafe` and maps nothing itself). A font
+//!   given with [`TtfBackend::add_font`] is opened at every size without loading
+//!   its file again.
 //! - Color glyphs: bitmaps in `sbix` and `CBDT`/`CBLC` (PNG, with the `png`
 //!   feature, on by default) and layers in `COLR` version 0 with `CPAL`
 //!   ([`Font::color_glyph`]). The backend draws them in place of the outline.
@@ -67,7 +74,7 @@ use turbo_ferret::math::{ceil, floor, round_i32};
 
 pub use color::{ColorGlyph, PngGlyph};
 use font::BoundsSink;
-pub use font::{Bounds, Font, OutlineSink};
+pub use font::{Bounds, Font, OutlineSink, SharedBytes};
 pub use info::{Os2, Post, name_id};
 use raster::PixelSink;
 pub use raster::Raster;
@@ -82,11 +89,26 @@ const MAX_GLYPH_SIDE: i32 = 2048;
 pub struct TtfBackend {
     /// Fonts opened so far, by path.
     fonts: RefCell<Vec<(String, Rc<Font>)>>,
+    /// Fonts the application gave ([`TtfBackend::add_font`]), by path: opened
+    /// without loading their files.
+    added: RefCell<Vec<(String, Rc<Font>)>>,
 }
 
 impl TtfBackend {
     pub fn new() -> TtfBackend {
         TtfBackend::default()
+    }
+
+    /// Use `font` for `path` (the path the font is added to the `Ui` with): it is
+    /// opened from here at every size, its file never loaded. The font may be any
+    /// face of a collection, and over bytes shared with the application
+    /// ([`Font::parse_shared`]), so the UI holds no copy of its own. Replaces what
+    /// the backend had for `path`; faces opened already keep theirs.
+    pub fn add_font(&self, path: &str, font: Font) {
+        if let Ok(mut added) = self.added.try_borrow_mut() {
+            added.retain(|(p, _)| p != path);
+            added.push((String::from(path), Rc::new(font)));
+        }
     }
 }
 
@@ -105,6 +127,12 @@ impl FontBackend for TtfBackend {
                 font
             }
         };
+        Some(Box::new(TtfFace::new(font, size)))
+    }
+
+    fn open_known(&self, path: &str, size: u16) -> Option<Box<dyn GlyphSource>> {
+        let added = self.added.try_borrow().ok()?;
+        let font = added.iter().find(|(p, _)| p == path)?.1.clone();
         Some(Box::new(TtfFace::new(font, size)))
     }
 }

@@ -181,6 +181,16 @@ fn the_best_name_record_is_used() {
     assert_eq!(f.name(1).as_deref(), Some("Uni"));
     let f = font(&[(1, 0, 3, 1, b"Mac Dutch".to_vec()), (1, 0, 0, 1, b"Mac".to_vec())]);
     assert_eq!(f.name(1).as_deref(), Some("Mac"));
+    // English before other languages on any platform (Al Tarikh: its Windows names
+    // are Arabic, its Mac Roman ones English); British English before the rest.
+    let f = font(&[(3, 1, 0x401, 1, utf16("Arabic")), (1, 0, 0, 1, b"Al Tarikh".to_vec())]);
+    assert_eq!(f.name(1).as_deref(), Some("Al Tarikh"));
+    let f = font(&[(3, 1, 0x401, 1, utf16("Arabic")), (0, 3, 0, 1, utf16("Uni"))]);
+    assert_eq!(f.name(1).as_deref(), Some("Uni"));
+    let f = font(&[(0, 3, 0, 1, utf16("Uni")), (3, 1, 0x809, 1, utf16("British"))]);
+    assert_eq!(f.name(1).as_deref(), Some("British"));
+    let f = font(&[(1, 0, 3, 1, b"Mac Dutch".to_vec()), (3, 1, 0x413, 1, utf16("Windows Dutch"))]);
+    assert_eq!(f.name(1).as_deref(), Some("Windows Dutch"));
     // Other encodings (Shift JIS, a Windows symbol font) are not read.
     let f = font(&[(1, 1, 11, 1, b"\x83\x65".to_vec()), (3, 0, 0x409, 2, utf16("Sym"))]);
     assert_eq!((f.name(1), f.name(2)), (None, None));

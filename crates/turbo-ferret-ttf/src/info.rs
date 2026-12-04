@@ -178,9 +178,12 @@ impl Font {
     }
 
     /// The string of name `id` (see [`name_id`]), from the best record the
-    /// `name` table has for it: Windows Unicode in American English, then any
-    /// Windows Unicode, then the Unicode platform, then Mac Roman in English, then
-    /// any Mac Roman. Records in other encodings are skipped.
+    /// `name` table has for it: English first on any platform, so a font can be
+    /// named in a configuration written in English. Windows Unicode in American
+    /// English, then in another English, then the Unicode platform (no language),
+    /// then Mac Roman in English, then Windows Unicode in other languages, then
+    /// Mac Roman in others. Records in other encodings are skipped. (Some Apple
+    /// fonts, Al Tarikh and Al Nile, have their Windows names in Arabic only.)
     pub fn name(&self, id: u16) -> Option<String> {
         let t = slice(self.data(), self.info_tables().name?);
         let count = usize::from(u16_at(t, 2)?).min(MAX_NAME_RECORDS);
@@ -193,9 +196,14 @@ impl Font {
             }
             let (platform, encoding, language) = (u16_at(t, rec)?, u16_at(t, rec + 2)?, u16_at(t, rec + 4)?);
             let (score, utf16) = match (platform, encoding) {
-                (3, 1 | 10) => (if language == 0x409 { 6 } else { 5 }, true),
-                (0, _) => (4, true),
-                (1, 0) => (if language == 0 { 3 } else { 2 }, false),
+                // Windows language ids: the low ten bits are the language, 0x09
+                // English.
+                (3, 1 | 10) if language == 0x409 => (7, true),
+                (3, 1 | 10) if language & 0x3ff == 0x09 => (6, true),
+                (0, _) => (5, true),
+                (1, 0) if language == 0 => (4, false),
+                (3, 1 | 10) => (3, true),
+                (1, 0) => (2, false),
                 _ => continue,
             };
             let len = usize::from(u16_at(t, rec + 8)?);

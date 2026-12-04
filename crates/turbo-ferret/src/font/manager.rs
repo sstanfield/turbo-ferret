@@ -390,6 +390,13 @@ impl FontManager {
             return false;
         };
         let path = if cx.path.is_empty() { info.path.clone() } else { cx.loader.resolve(cx.path, &info.path) };
+        // A font a backend holds already is not loaded (deviation 77).
+        for backend in &self.backends {
+            if let Some(source) = backend.open_known(&path, desc.size) {
+                self.faces.insert(desc, FontFace::new(desc, source));
+                return true;
+            }
+        }
         let Ok(data) = cx.loader.load(&path) else {
             return false;
         };

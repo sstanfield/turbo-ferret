@@ -65,7 +65,7 @@ the tree that arranges nodes marked for it and calls `on_process`.
 | `color.rs` | Color glyphs: `sbix`, `CBLC`/`CBDT` (PNG), `COLR` v0 with `CPAL`; `ColorGlyph`, `resize_rgba` |
 | `info.rs` | `OS/2`, `post`, `name` |
 | `raster.rs` | `Raster` (signed-area coverage, `quad_to`, `cubic_to`), `PixelSink` |
-| `lib.rs` | `TtfBackend` and `TtfFace` (the core's `FontBackend`/`GlyphSource`; color images in place of outlines) |
+| `lib.rs` | `TtfBackend` and `TtfFace` (the core's `FontBackend`/`GlyphSource`; color images in place of outlines). `TtfBackend::add_font` holds fonts the application parsed, opened through `FontBackend::open_known` before any file is loaded |
 
 Fonts are untrusted: every read is bounds checked and every loop has a limit.
 Test fonts are in `tests/fonts` (each with its licence and how it was made);

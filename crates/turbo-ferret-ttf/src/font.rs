@@ -10,6 +10,7 @@
 //! none of their code is used here. TB: tb_font_renderer_stb.cpp,
 //! tb_font_renderer_freetype.cpp
 
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use turbo_ferret::math::{abs, ceil, floor, sqrt};
@@ -114,13 +115,29 @@ struct Cmap {
     format: u16,
 }
 
+/// The bytes of a font file, shared: by the faces of one collection, by copies of a
+/// [`Font`], by its application. Anything that is a byte slice: a `Vec<u8>`, or a
+/// mapping of the file, whose pages the system reads only as they are used (a
+/// color emoji font is 188 MB, of which a few are read).
+pub type SharedBytes = Arc<dyn AsRef<[u8]> + Send + Sync>;
+
+/// [`SharedBytes`] that print as their length.
+#[derive(Clone)]
+struct Bytes(SharedBytes);
+
+impl core::fmt::Debug for Bytes {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{} bytes", (*self.0).as_ref().len())
+    }
+}
+
 /// A parsed font: TrueType outlines (a `glyf` table) or PostScript ones (a `CFF `
 /// table, sfnt version `OTTO`), or none at all in a font of color bitmaps (see
 /// [`has_outlines`](Self::has_outlines)). `CFF2` fonts fail to parse; variable fonts
 /// render their default instance.
 #[derive(Clone, Debug)]
 pub struct Font {
-    data: Vec<u8>,
+    data: Bytes,
     units_per_em: u16,
     num_glyphs: u16,
     outlines: Outlines,
@@ -210,7 +227,13 @@ impl Font {
     /// missing or malformed. The whole file is
     /// kept: table offsets in a collection are from the start of the file.
     pub fn parse_index(data: Vec<u8>, index: usize) -> Option<Font> {
-        let d = &data[..];
+        Font::parse_shared(Arc::new(data), index)
+    }
+
+    /// [`parse_index`](Self::parse_index) over bytes that are shared, not copied:
+    /// every face of a collection over one buffer, or over a mapping of the file.
+    pub fn parse_shared(data: SharedBytes, index: usize) -> Option<Font> {
+        let d = (*data).as_ref();
         let base = font_offset(d, index)?;
         let tag = u32_at(d, base)?;
         if !is_sfnt_tag(tag) {
@@ -291,13 +314,19 @@ impl Font {
             cmap,
             color,
             info,
-            data,
+            data: Bytes(data.clone()),
         })
     }
 
     /// The file this font was parsed from.
     pub fn data(&self) -> &[u8] {
-        &self.data
+        (*self.data.0).as_ref()
+    }
+
+    /// The file's bytes as they are shared, to parse another face of the same
+    /// collection without a copy ([`parse_shared`](Self::parse_shared)).
+    pub fn shared_data(&self) -> SharedBytes {
+        self.data.0.clone()
     }
 
     /// Font units per em square (commonly 2048 or 1000).
@@ -328,7 +357,7 @@ impl Font {
     /// "missing glyph", is never returned).
     pub fn glyph_index(&self, c: char) -> Option<u16> {
         let cmap = self.cmap?;
-        let d = &self.data[..];
+        let d = self.data();
         let cp = c as u32;
         let o = cmap.offset;
         let glyph = match cmap.format {
@@ -427,7 +456,7 @@ impl Font {
         if o.checked_add(2)? > t.len {
             return None;
         }
-        u16_at(&self.data, t.offset + o)
+        u16_at(self.data(), t.offset + o)
     }
 
     /// True if the outlines are PostScript ones (a `CFF ` table), with cubic curves.
@@ -463,7 +492,7 @@ impl Font {
                 if i * 4 + 4 > loca.len {
                     return None;
                 }
-                Some(u32_at(&self.data, loca.offset + i * 4)? as usize)
+                Some(u32_at(self.data(), loca.offset + i * 4)? as usize)
             };
             (at(g)?, at(g + 1)?)
         } else {
@@ -473,7 +502,7 @@ impl Font {
         if end <= start || end > glyf.len {
             return None;
         }
-        self.data.get(glyf.offset + start..glyf.offset + end)
+        self.data().get(glyf.offset + start..glyf.offset + end)
     }
 
     /// The bounding box of the glyph's outline, or `None` if it has none (a space).
@@ -513,7 +542,7 @@ impl Font {
                     return false;
                 }
                 let mut pen = Pen::new(sink, f32::from(self.units_per_em) / 10_000.0);
-                cff.outline(&self.data, glyph, &mut pen).is_some()
+                cff.outline(self.data(), glyph, &mut pen).is_some()
             }
             Outlines::None => false,
         }

@@ -36,6 +36,15 @@ pub trait FontBackend {
     /// Try to open `data` (loaded from `path`; `cx.path` is the same path) at the pixel
     /// size `size`. `None` means "not my format" or "failed to load".
     fn open(&self, path: &str, data: &[u8], size: u16, cx: &mut LoadCtx) -> Option<Box<dyn GlyphSource>>;
+
+    /// Open the font at `path` without its file, if the backend has it already (an
+    /// application gave it a parsed font: its bytes are not loaded and copied again
+    /// for each size). Asked before the file is loaded. By default `None`.
+    /// (Not in TB.)
+    fn open_known(&self, path: &str, size: u16) -> Option<Box<dyn GlyphSource>> {
+        let _ = (path, size);
+        None
+    }
 }
 
 /// An opened font at one size. TB: TBFontRenderer (GetMetrics, GetGlyphMetrics,

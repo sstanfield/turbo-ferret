@@ -113,6 +113,66 @@ fn a_collection_holds_each_font_unchanged() {
     assert!(Font::parse_index(regular, 0).is_some());
 }
 
+/// Bytes owned elsewhere, as a mapping of the file would be: anything that is a
+/// byte slice.
+struct Mapped(Vec<u8>);
+
+impl AsRef<[u8]> for Mapped {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// Deviation 77 (T-6, T-7 in patter's tf-updates.md): the faces of a collection over
+/// one buffer, not a copy each, and a face given to the backend opened at every size
+/// without its file.
+#[test]
+fn faces_share_their_bytes_and_open_without_a_file() {
+    use std::sync::Arc;
+    use turbo_ferret::font::{FontDesc, FontManager, LoadCtx};
+    use turbo_ferret::services::NoImages;
+    use turbo_ferret_ttf::{SharedBytes, TtfBackend};
+
+    let regular = font_file("DejaVuSansMono.ttf");
+    let bold = font_file("DejaVuSansMono-Bold.ttf");
+    let ttc = build_ttc(&[&regular, &bold]);
+    let bytes: SharedBytes = Arc::new(Mapped(ttc.clone()));
+    let faces = [Font::parse_shared(bytes.clone(), 0).unwrap(), Font::parse_shared(bytes.clone(), 1).unwrap()];
+    assert_eq!(Arc::strong_count(&bytes), 3, "one buffer for both faces");
+    assert_same_font(&faces[0], &Font::parse(regular).unwrap());
+    assert_same_font(&faces[1], &Font::parse(bold).unwrap());
+    assert!(std::ptr::eq(faces[0].data(), faces[1].data()));
+    assert_eq!(faces[1].data(), &ttc[..]);
+    let again = Font::parse_shared(faces[1].shared_data(), 1).unwrap();
+    assert!(std::ptr::eq(again.data(), faces[1].data()));
+    drop(again);
+
+    // The bold face of the collection, given to the backend under a path nothing
+    // can load: opened at two sizes from the one font.
+    let backend = TtfBackend::new();
+    let [regular_face, bold_face] = faces;
+    drop(regular_face);
+    backend.add_font("ui:bold", bold_face);
+    let mut fonts = FontManager::new();
+    fonts.add_backend(Box::new(backend));
+    let id = fonts.add_font("UiBold", "ui:bold");
+    let mut loader = turbo_ferret::MemLoader::new();
+    let mut images = NoImages;
+    let mut cx = LoadCtx::new(&mut loader, &mut images);
+    assert!(fonts.create_face(FontDesc::new(id, 14), &mut cx));
+    assert!(fonts.create_face(FontDesc::new(id, 28), &mut cx));
+    assert!(!fonts.face(FontDesc::new(id, 14)).is_box_font());
+    let (w14, w28) =
+        (fonts.face(FontDesc::new(id, 14)).string_width("abc"), fonts.face(FontDesc::new(id, 28)).string_width("abc"));
+    assert!(w14 > 0 && (w28 - 2 * w14).abs() <= 3, "{w14} {w28}");
+    // Still the one buffer (the regular face is gone: the bold one, held by the
+    // manager's faces, and ours).
+    assert_eq!(Arc::strong_count(&bytes), 2);
+    // A path not given to the backend still needs its file.
+    let other = fonts.add_font("Other", "ui:other");
+    assert!(!fonts.create_face(FontDesc::new(other, 14), &mut cx));
+}
+
 #[test]
 fn damaged_collection_headers_are_refused_without_panicking() {
     let regular = font_file("DejaVuSansMono.ttf");
