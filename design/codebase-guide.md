@@ -49,7 +49,7 @@ the tree that arranges nodes marked for it and calls `on_process`.
 | `skin/` | skin loading, conditions, 9-slice painting |
 | `render/` | `Renderer` trait, `Painter`, `Atlas` |
 | `paint.rs` | the paint walk and `PaintCtx` |
-| `font/` | `FontManager` (also fallback fonts: `add_fallback`, measuring with `string_width`), glyph cache, bitmap fonts (`tbbf.rs`), blur (`effect.rs`), the built-in font (`default_font.rs`, `default/`) |
+| `font/` | `FontManager` (also fallback fonts: `add_fallback`, measuring with `string_width`; a face is first asked of the backends' `open_known`, then its file loaded and offered to `open`), glyph cache, bitmap fonts (`tbbf.rs`), blur (`effect.rs`), the built-in font (`default_font.rs`, `default/`) |
 | `image/` | PNG decoder (`png.rs`, `inflate.rs`) |
 | `images.rs` | `ImageManager`, `ImageHandle` |
 | `edit/` | `StyleEdit`: the text model behind `EditField` |
@@ -105,6 +105,12 @@ target). Return `true` to stop.
 - List and menu `Click`s carry the item index in `ev.value`, its id in `ev.ref_id`.
 - A global listener is taken out while it is called: it does not hear events
   caused inside its own callback.
+- `attach` tells the subtree (`on_font_changed`) when the font it inherits
+  changed: a widget built off the tree and attached later (a message window)
+  measures in its new font.
+- A removed window activates the window under it only if the focus was in it
+  or nowhere: a sub menu closing gives the keys back to its menu, which the
+  window under both would otherwise take.
 - A widget listener (`add_widget_listener`, `ui.on_event`) hears only events
   whose original target is its widget, never ones bubbling through it: the
   answer of a menu or message window (a `Click` from the window, bubbled to its
@@ -201,6 +207,10 @@ tool disagree.
 - **Asking a window from its own event.** `ui.get::<MessageWindow>(target)` in a
   listener that hears the window's click fails. Use node data or the busy-aware
   lookups: `ui.event_destination(id)`, `ui.popup_target(id)`.
+- **A window answering from its own hook.** `MenuWindow` answers Enter with a
+  `Click` from the menu itself (`cx.emit`) and closes: sent to the item, the
+  click bubbled back to the menu, busy in its key hook, and was lost. Whatever a
+  window says from inside its own `on_event` it sends as itself.
 - **Cleanup only in `on_removed`.** Skipped when the widget is removed from its
   own hook. Do it in `on_free` too.
 - **Timers that re-post themselves.** A message handler that always posts the

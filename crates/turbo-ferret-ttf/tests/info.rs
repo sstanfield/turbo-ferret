@@ -285,3 +285,15 @@ fn short_and_damaged_tables() {
         }
     }
 }
+
+/// Windows language ids from 0x8000 name the table's language tags: not English
+/// whatever their low bits (review of 2026-12-04).
+#[test]
+fn language_tag_ids_are_not_english() {
+    let base = font_file("DejaVuSansMono.ttf");
+    let font = |records: &[(u16, u16, u16, u16, Vec<u8>)]| {
+        Font::parse(with_table(base.clone(), b"name", &name_table(records))).unwrap()
+    };
+    let f = font(&[(3, 1, 0x8009, 1, utf16("Tagged")), (1, 0, 0, 1, b"Mac English".to_vec())]);
+    assert_eq!(f.name(1).as_deref(), Some("Mac English"));
+}

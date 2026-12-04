@@ -488,7 +488,7 @@ fn message_window_grows_to_show_its_text() {
     let short = ui.show_message(b, tbid!("a"), "Title", "Short.", &MessageSettings::default()).unwrap();
     // Long enough to wrap to many lines at 9/10 of the root's width (deviation 73:
     // the window is as wide as its text allows, not the field's default width).
-    let long_text = "A much longer text. ".repeat(120);
+    let long_text = "A much longer text. ".repeat(60);
     let long = ui.show_message(b, tbid!("b"), "Title", &long_text, &MessageSettings::default()).unwrap();
     ui.update();
     assert!(ui.rect(long).h > ui.rect(short).h + 3 * LH, "{:?} vs {:?}", ui.rect(long), ui.rect(short));

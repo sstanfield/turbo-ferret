@@ -450,7 +450,7 @@ impl Widget for SelectItemWidget {
         cx.add(layout, TextField { text: self.text.clone(), align: TextAlign::Left, squeezable: false });
         if !self.shortcut.is_empty() {
             // Two characters' height of space at least between the text and its key.
-            let gap = 2 * cx.font_height(cx.default_font());
+            let gap = 2 * cx.font_height(cx.calculated_font(me));
             if let Some(l) = cx.get_mut::<Layout>(layout) {
                 l.spacing = Some(gap);
             }

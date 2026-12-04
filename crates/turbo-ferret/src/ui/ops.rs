@@ -93,6 +93,10 @@ impl Ui {
         if !ok {
             return false;
         }
+        // The font the subtree inherits, before and after (not in TB: a widget
+        // built off the tree, as a message window is, kept the default font its
+        // fields took when they were added to it).
+        let font_before = self.calculated_font(child);
         self.top(|ui| {
             let p = ui.tree.live_mut(parent).unwrap();
             let index = index.min(p.children.len());
@@ -100,6 +104,9 @@ impl Ui {
             ui.tree.live_mut(child).unwrap().parent = Some(parent);
             call_hook(ui, parent, |w, cx| w.on_child_added(cx, child));
             call_hook(ui, child, |w, cx| w.on_added(cx));
+            if ui.calculated_font(child) != font_before {
+                ui.invoke_font_changed(child);
+            }
             let ids = ui.listener_ids(Some(parent));
             if !ids.is_empty() {
                 ui.call_listeners(&ids, |l, ui| {
@@ -207,7 +214,11 @@ impl Ui {
         // Window bookkeeping. TB: TBWindow::OnRemove
         if self.has_flag(id, NodeFlags::WINDOW) {
             self.set_window_active(id, false);
-            if let Some(other) = self.topmost_other_window(id, true) {
+            // Not when the focus is elsewhere already (not in TB): a sub menu
+            // closed gave it back to its menu, which the window under them both
+            // would take it from (and the menu, losing it, closed).
+            let elsewhere = self.input.focused.is_some_and(|f| !self.tree.is_ancestor_of(id, f));
+            if let Some(other) = self.topmost_other_window(id, true).filter(|_| !elsewhere) {
                 self.activate_window(other);
             }
         }

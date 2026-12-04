@@ -109,6 +109,10 @@ impl TtfBackend {
             added.retain(|(p, _)| p != path);
             added.push((String::from(path), Rc::new(font)));
         }
+        // A copy opened from the file earlier is not kept for nothing.
+        if let Ok(mut fonts) = self.fonts.try_borrow_mut() {
+            fonts.retain(|(p, _)| p != path);
+        }
     }
 }
 

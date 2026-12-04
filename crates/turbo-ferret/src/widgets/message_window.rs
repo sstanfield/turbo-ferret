@@ -102,7 +102,7 @@ impl MessageWindow {
             Some(t) => t,
             None => return false,
         };
-        let line = cx.font_height(cx.default_font()).max(1);
+        let line = cx.font_height(cx.calculated_font(text)).max(1);
         let page = (cx.rect(text).h - line).max(line);
         let dy = match key {
             SpecialKey::Up => -line,
@@ -284,8 +284,9 @@ impl Ui {
                 w.dimmer = Some(dimmer);
             }
         }
-        self.fit_message_in(win, self.rect(root).size());
+        // Attached first: the text is measured in the font it will have there.
         self.attach(root, win, Z::Top);
+        self.fit_message_in(win, self.rect(root).size());
         if let Some(b) = first {
             self.set_focus(b);
         }
@@ -309,12 +310,18 @@ impl Ui {
             Some(t) => t,
             None => return,
         };
-        let font = self.default_font();
-        let title = self.text(win).map_or(0, |t| self.text_width(font, t));
+        // Fitting lays the text out at other widths on the way: where it was
+        // scrolled to is put back at the end.
+        let scroll = self.get::<EditField>(text).map(|e| e.style_edit().scroll());
+        let title = self.text(win).map_or(0, |t| self.text_width(self.calculated_font(win), t));
         // A character's width to spare: the caret, and rounding.
-        let spare = self.text_width(font, "M");
+        let spare = self.text_width(self.calculated_font(text), "M");
         let lines = self.with_widget::<EditField, _>(text, |e, cx| e.unwrapped_width(cx)).unwrap_or(0);
-        let want = lines.max(title) + spare;
+        // The text's scroll bar (a multi line field shows it whether or not the
+        // text scrolls) takes its width from the text.
+        let bar = self.get::<EditField>(text).and_then(|e| e.scroll_bar_y()).filter(|&b| self.opacity(b) != 0.0);
+        let bar = bar.map_or(0, |b| self.preferred_size(b, SizeConstraints::NONE).pref.w);
+        let want = lines.max(title) + spare + bar;
         let cap = root.w * 9 / 10;
         let fit = |ui: &mut Ui, w: i32| {
             let lp = LayoutParams { pref_w: Some(w), min_w: Some(w), ..Default::default() };
@@ -335,5 +342,8 @@ impl Ui {
         let bounds = Rect::from_size(root);
         let r = r.center_in(&bounds).move_in(&bounds).clip(&bounds);
         self.set_rect(win, r);
+        if let Some(s) = scroll {
+            self.scroll_to(text, s);
+        }
     }
 }

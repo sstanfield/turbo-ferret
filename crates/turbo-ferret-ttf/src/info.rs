@@ -197,9 +197,9 @@ impl Font {
             let (platform, encoding, language) = (u16_at(t, rec)?, u16_at(t, rec + 2)?, u16_at(t, rec + 4)?);
             let (score, utf16) = match (platform, encoding) {
                 // Windows language ids: the low ten bits are the language, 0x09
-                // English.
+                // English. From 0x8000 they name the table's language tags.
                 (3, 1 | 10) if language == 0x409 => (7, true),
-                (3, 1 | 10) if language & 0x3ff == 0x09 => (6, true),
+                (3, 1 | 10) if language < 0x8000 && language & 0x3ff == 0x09 => (6, true),
                 (0, _) => (5, true),
                 (1, 0) if language == 0 => (4, false),
                 (3, 1 | 10) => (3, true),

@@ -573,17 +573,26 @@ impl EditField {
     }
 
     /// The width of the text's widest line laid out without wrapping: what the
-    /// field needs to show every line whole. (Not in TB.)
+    /// field needs to show every line whole. The field is left as it was, scroll
+    /// position included. (Not in TB.)
     pub fn unwrapped_width(&mut self, cx: &mut Ctx) -> i32 {
         let wrapping = self.edit.is_wrapping();
-        if wrapping {
-            self.with_edit(cx, |e, env| e.set_wrapping(env, false));
+        if !wrapping {
+            return self.edit.content_width();
         }
+        let scroll = self.edit.scroll();
+        self.with_edit(cx, |e, env| e.set_wrapping(env, false));
         let w = self.edit.content_width();
-        if wrapping {
-            self.with_edit(cx, |e, env| e.set_wrapping(env, true));
-        }
+        self.with_edit(cx, |e, env| e.set_wrapping(env, true));
+        // Unwrapped, the text was shorter: the position was brought into its range.
+        self.with_edit(cx, |e, _| e.set_scroll_pos(scroll.x, scroll.y));
         w
+    }
+
+    /// The vertical scroll bar (shown when the text overflows a multi line
+    /// field). (Not in TB.)
+    pub fn scroll_bar_y(&self) -> Option<WidgetId> {
+        self.scrollbar_y
     }
 
     pub fn can_undo(&self) -> bool {

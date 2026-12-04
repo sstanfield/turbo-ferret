@@ -1,6 +1,6 @@
 # Turbo Ferret (Rust port of Turbo Badger): Decisions and Status
 
-*Hand-off notes so that work can resume without re-asking. Last updated 2026-12-01 (font work for patter: deviations 60 to 64; second review: 65 to 71). This file is the record.*
+*Hand-off notes so that work can resume without re-asking. Last updated 2026-12-04 (for patter: its UI papercuts and font memory, deviations 72 to 77). Before that 2026-12-01 (font work for patter: deviations 60 to 64; second review: 65 to 71). This file is the record.*
 
 ## Where things stand
 
@@ -230,6 +230,10 @@ Not fixed, on purpose:
     - The GL renderer leaves its white texture bound after each submission: miniquad 0.4.11's `delete_texture` leaves the name in its binding cache, so a bitmap deleted while cached, followed by a new texture with the freed name, had its storage go to another texture and drew black (from reading miniquad's source; not observable headless). `MiniquadClipboard` cuts text at a NUL (miniquad panics on one on the web and Android). `InputAdapter::set_pointer` notes the position for a host that handles a move itself. Limits that stay are in the crate's README.
     - The demo: the animations window uses its curve, duration and fade controls; Esc closes a demo window as its close button does (the main window asks first); the delayed buttons go to the window that asked; the first windows open without animation and the main window has TB's 0.97 opacity; "test context lost" destroys the bitmaps (67). **Not changed:** TB drew the frame counter over everything; here it is a child of the root under the windows (raising it every frame would break code that takes the root's last child as the newest window).
 
+### For patter (2026-12-04)
+
+What patter, the terminal that uses Turbo Ferret for its popups, worked around (its `tf-updates.md`: U-1 to U-5, U-8, U-9, T-6, T-7). Its T-8 (emoji ligatures, which patter reads itself) is not taken: patter's own code works, and moving it would be churn.
+
 72. **A popup at a point stays in the root** (patter, its U-9): `PopupAlignment::at(p, Bottom)` put a popup with room neither below nor above at `p.y - h`, above the root, its top cut off (a context menu opened low in a terminal). It now goes against the edge of the side asked for (`Bottom`: the root's bottom; `Top`: its top), and every alignment keeps it vertically in the root. Test: `m6_lists.rs` `popup_alignment_keeps_the_popup_in_the_root`.
 73. **A message window as wide as its text; its own buttons** (patter, its U-3 and U-4): TB sized the window from the text field's default width, so every line over about 180 pixels wrapped; the text is now as wide as its widest line laid out without wrapping (`EditField::unwrapped_width`) or the title, up to 9/10 of the root with the window's frame. `Ui::fit_message(win)` fits an open one again (after the root was resized). TB's buttons are fixed sets labelled by language strings every window shares; `Ui::show_message_with` takes buttons of its own (`MessageButton`: id and label; the window answers with the id), so a window can have "Close" and "Copy" without rewriting `TBMessageWindow.ok` first. `MessageButtons::ids` names TB's sets. Tests: `m6_lists.rs` `message_window_fits_its_text_and_has_its_own_buttons`, `m7_edit_field.rs` `message_window_grows_to_show_its_text` (its text made longer: at the new width the old one fitted); golden `message_window` (the text on wider lines).
 74. **The keys that scroll scroll a message** (patter, its U-8): the focus is on a button, so nothing scrolled a message taller than its window. Up, Down, Page Up, Page Down, Home and End scroll its text now (`MessageWindow::text_field` names the field). Test: `m6_lists.rs` `message_window_text_scrolls_by_keys`.
@@ -238,6 +242,27 @@ Not fixed, on purpose:
 77. **Fonts over shared bytes; fonts given, not loaded; English names first** (patter, its T-6 and T-7): a `Font` kept its own `Vec<u8>` of the whole file, so each face of a collection, and the application's own copy, was another copy (patter held Apple Color Emoji, 188 MB, more than once). `Font::parse_shared` takes `SharedBytes` (`Arc<dyn AsRef<[u8]> + Send + Sync>`): one buffer for every face, or a mapping of the file made by the application (the crate stays without `unsafe`); `parse_index` wraps it, `shared_data` hands the bytes on. TB's font manager always loads a font's file: `FontBackend::open_known` (default `None`) lets a backend open a font it holds already, asked before the file is loaded, and `TtfBackend::add_font(path, font)` gives it one (any face of a `.ttc`, over shared bytes). `Font::name` prefers English on any platform over other languages on a better one (Apple's Al Tarikh has only Arabic Windows names: its family was not findable by its English name). Tests: `collection.rs` `faces_share_their_bytes_and_open_without_a_file`, `info.rs` `the_best_name_record_is_used`.
 
 Documented, not changed (patter's U-5): a widget listener hears only events whose original target is its widget, not events bubbling through it (`add_widget_listener`'s docs, the codebase guide's "Events").
+
+#### Review (2026-12-04, of 72 to 77)
+
+An independent reader went over 72 to 77 and confirmed nine findings with failing tests; all are fixed, each with its test in `review_2026_12_04.rs` (and `info.rs`):
+- **The focus a menu took is given back** when it closes (76): `show_menu` keeps what had it, and the menu's `on_die` gives it back if nothing else took it since. It was lost for good (a target under the root) or until the fade ended (in a window).
+- **Escape in a sub menu closes it alone**: the sub menu gives the keys back to its menu, and a window removed **does not activate the window under it when the focus is elsewhere already** (`ui/ops.rs`, not in TB: the application window took the focus back from the menu, which then closed).
+- **Enter in a sub menu answers as a click does**: from the topmost menu's list, with the top menu's id, closing both (it answered as the sub menu and left the top one open).
+- **Keys given to the menu stay there**: an arrow at the end of the list, a letter, Tab no longer bubble to the target (a terminal behind the menu got them). Escape still closes it.
+- **A click on a disabled item says nothing**: the list's layout, hit under it, sent a bare `Click` to the target.
+- **`unwrapped_width` keeps the scroll position**, and `fit_message` puts the text's back after fitting (a message read to its end jumped up on a refit).
+- **A message is measured in its own font**: fitted after it is attached, and `attach` tells a subtree whose inherited font changed (`invoke_font_changed`; not in TB: a widget built off the tree kept the default font its fields took when added). Message scrolling and the item's shortcut gap use the widget's font too.
+- **A message keeps its widest line clear of its scroll bar** (found with patter's Help): a multi line field shows the bar whether its text scrolls or not, and the fit now adds its width to the text's (a skin with a scroll bar of some width ate the line's end).
+- **`Font::name`: language ids from 0x8000 are not English** (they name language tags), and **`TtfBackend::add_font` drops a copy `open` cached** for the path.
+- Also: `FontBackend` for `Rc<B>`, so a host can keep a backend it added and give it fonts later (patter's fallbacks, added when first needed).
+
+`m7_edit_field.rs` `message_window_grows_to_show_its_text` is back at its first length: measured in the root's font, it no longer needs a longer text.
+
+Not changed, on purpose:
+- `turbo-ferret-ttf` uses `alloc::sync::Arc` (shared bytes, 77): targets without atomic pointers (thumbv6m, riscv32i) cannot build it. The core and the soft renderer can; CI builds thumbv7em.
+- `aligned_rect` keeps a popup in the root vertically only; Left and Right can go past the root's sides as in TB.
+- A word longer than a message's width stays on one line and overflows sideways, as before.
 
 ### Review (2026-11-17)
 

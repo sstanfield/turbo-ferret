@@ -18,7 +18,12 @@ outlines (`.otf` with a `CFF ` table, CID-keyed fonts included), color glyphs
 (`sbix` and `CBDT` PNG bitmaps, `COLR` version 0 layers), the `OS/2`, `post`
 and `name` tables (weight, style, family names), Unicode
 character maps of formats 4 and 12, any font of a `.ttc` collection
-(`Font::parse_index`; the backend opens the first).
+(`Font::parse_index`; the backend opens the first of a file it loads, and any
+face the application gives it with `TtfBackend::add_font`). A font's bytes can be
+shared (`Font::parse_shared`): every face of a collection over one buffer, or a
+mapping of the file made by the application (the crate has no `unsafe`).
+Sharing takes `alloc::sync::Arc`: targets without atomic pointers (thumbv6m)
+cannot build this crate.
 
 Not supported: `CFF2` outlines, `COLR` version 1, hinting, kerning, shaping,
 variable-font axes. Turbo Badger's TrueType backends did not kern or

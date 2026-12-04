@@ -47,6 +47,19 @@ pub trait FontBackend {
     }
 }
 
+/// A backend shared with the host, which keeps its own `Rc` to it: to give it
+/// fonts after it was added to the manager (`TtfBackend::add_font` in
+/// `turbo-ferret-ttf`). (Not in TB.)
+impl<B: FontBackend + ?Sized> FontBackend for alloc::rc::Rc<B> {
+    fn open(&self, path: &str, data: &[u8], size: u16, cx: &mut LoadCtx) -> Option<Box<dyn GlyphSource>> {
+        (**self).open(path, data, size, cx)
+    }
+
+    fn open_known(&self, path: &str, size: u16) -> Option<Box<dyn GlyphSource>> {
+        (**self).open_known(path, size)
+    }
+}
+
 /// An opened font at one size. TB: TBFontRenderer (GetMetrics, GetGlyphMetrics,
 /// RenderGlyph)
 pub trait GlyphSource {

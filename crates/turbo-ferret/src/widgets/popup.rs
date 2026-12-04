@@ -257,11 +257,28 @@ impl Widget for PopupWindow {
 pub struct MenuWindow {
     popup: PopupWindow,
     list: Option<WidgetId>,
+    /// What had the focus before `show_menu` gave it to the menu: it gets it
+    /// back when the menu closes (deviation 76).
+    return_focus: Option<WidgetId>,
 }
 
 impl MenuWindow {
     pub fn new(target: WidgetId) -> MenuWindow {
-        MenuWindow { popup: PopupWindow::new(target), list: None }
+        MenuWindow { popup: PopupWindow::new(target), list: None, return_focus: None }
+    }
+
+    /// The topmost menu's list, when this one is a sub menu (its target is an
+    /// item of another menu): a choice is answered from there, as a click is.
+    fn top_list(&self, cx: &Ctx) -> Option<WidgetId> {
+        let mut top = self.list?;
+        let mut window = cx.parent_window(self.popup.target);
+        while let Some((list, target)) =
+            window.and_then(|w| cx.get::<MenuWindow>(w)).and_then(|m| Some((m.list()?, m.target())))
+        {
+            top = list;
+            window = cx.parent_window(target);
+        }
+        Some(top)
     }
 
     pub fn target(&self) -> WidgetId {
@@ -325,12 +342,27 @@ impl Widget for MenuWindow {
                         cx.send(item, EventKind::Click);
                         return true;
                     }
-                    // Answer as a click in the list does (sent from here: a click
-                    // bubbling back to this menu would find it busy in this hook).
-                    let mut click = Event::new(EventKind::Click, me);
-                    click.ref_id = cx.node(item).map_or(TbId::NONE, |n| n.id());
-                    click.value = Some(crate::value::Value::Int(index));
-                    cx.emit(click);
+                    let ref_id = cx.node(item).map_or(TbId::NONE, |n| n.id());
+                    let value = Some(crate::value::Value::Int(index));
+                    match self.top_list(cx).filter(|&top| top != list) {
+                        // A sub menu: from the topmost menu's list, which answers
+                        // as that menu and closes it (and with it this one).
+                        Some(top) => {
+                            let mut click = Event::new(EventKind::Click, top);
+                            click.ref_id = ref_id;
+                            click.value = value;
+                            cx.invoke_event(click);
+                        }
+                        // Answer as a click in the list does (sent from here: a
+                        // click bubbling back to this menu would find it busy in
+                        // this hook).
+                        None => {
+                            let mut click = Event::new(EventKind::Click, me);
+                            click.ref_id = ref_id;
+                            click.value = value;
+                            cx.emit(click);
+                        }
+                    }
                     cx.close_window(me);
                     return true;
                 }
@@ -339,6 +371,21 @@ impl Widget for MenuWindow {
                     return true;
                 }
             }
+        }
+        // The menu has the keys: none goes on to its target (a terminal behind it),
+        // but Escape, which closes it below.
+        if matches!(ev.kind, EventKind::KeyDown | EventKind::KeyUp) && ev.target == me && ev.special != SpecialKey::Esc
+        {
+            return true;
+        }
+        // A click in the list that chose nothing (on a disabled item: the list's
+        // layout is hit under it) is not an answer.
+        if ev.kind == EventKind::Click
+            && ev.target != me
+            && Some(ev.target) != self.list
+            && self.list.is_some_and(|l| cx.is_ancestor_of(l, ev.target))
+        {
+            return true;
         }
         if ev.kind == EventKind::Click && Some(ev.target) == self.list {
             // Pass the click on through the target, then close.
@@ -354,6 +401,13 @@ impl Widget for MenuWindow {
     }
 
     fn on_die(&mut self, cx: &mut Ctx) -> DieAction {
+        // The focus goes back where it was (the menu took it), unless it went
+        // somewhere since (a click outside, which closed the menu).
+        if cx.focused().is_none() {
+            if let Some(w) = self.return_focus.filter(|&w| cx.exists(w) && !cx.is_dying(w)) {
+                cx.set_focus(w);
+            }
+        }
         self.popup.window.on_die(cx)
     }
 
@@ -453,6 +507,10 @@ impl Ui {
             // chooses, Escape closes it. (TB's list was never focused, so its keys
             // never came and hosts forwarded them; deviation 76. A dropdown opens
             // its menu with `show_menu_window` and keeps the focus: it forwards.)
+            let before = self.focused();
+            if let Some(m) = self.get_mut::<MenuWindow>(menu) {
+                m.return_focus = before;
+            }
             self.set_focusable(menu, true);
             self.set_focus(menu);
             Some(menu)
