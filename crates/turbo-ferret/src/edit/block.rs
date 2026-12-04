@@ -368,7 +368,7 @@ impl Block {
                 // whole, out of the field). An empty line takes one character at
                 // least; a line with something before the word may end before it.
                 if let Some((i, x)) = overflow {
-                    let mut k = self.fitting_prefix(cfg, env, i, cfg.layout_width - x);
+                    let mut k = self.fitting(cfg, env, i, 0, cfg.layout_width - x);
                     if k == 0 && i == first {
                         k = next_boundary(self.str(&self.fragments[i]), 0);
                     }
@@ -377,7 +377,13 @@ impl Block {
                         line_width = x;
                     } else {
                         if k < self.fragments[i].len {
-                            n += self.split_fragment(i, k);
+                            // The lines after start where wrapped lines do.
+                            let indentation = if first == 0 {
+                                self.wrap_indentation(cfg, env, self.fragments[i].ofs + k)
+                            } else {
+                                first_line_indentation
+                            };
+                            n += self.split_fragment(cfg, env, i, k, cfg.layout_width - indentation);
                         }
                         last = i;
                         line_width = x + self.measure_fragment(cfg, env, i);
@@ -438,7 +444,7 @@ impl Block {
             // Wrapped lines are indented like the first one.
             if cfg.wrapping && first == 0 {
                 let f = &self.fragments[last];
-                first_line_indentation = self.start_indentation(cfg, env, f.ofs + f.len);
+                first_line_indentation = self.wrap_indentation(cfg, env, f.ofs + f.len);
             }
             line_ypos += adjusted_line_height;
             first = last + 1;
@@ -464,43 +470,78 @@ impl Block {
         self.fragments = out;
     }
 
-    /// The bytes of fragment `i` (a word) from its start that fit in `avail`, at a
-    /// character border.
-    fn fitting_prefix(&self, cfg: &LayoutCfg, env: &mut dyn EditEnv, i: usize, avail: i32) -> usize {
+    /// The indentation of wrapped lines, from the first line's leading spaces,
+    /// tabs and list points (TB). Not used when it would leave less than half of
+    /// the line (deviation 79: a rule of dashes is all "list point", and the lines
+    /// after it had no room).
+    fn wrap_indentation(&self, cfg: &LayoutCfg, env: &mut dyn EditEnv, first_line_len: usize) -> i32 {
+        let indentation = self.start_indentation(cfg, env, first_line_len);
+        if indentation.saturating_mul(2) > cfg.layout_width { 0 } else { indentation }
+    }
+
+    /// The bytes of fragment `i` (a word), from `from` bytes into it, that fit in
+    /// `avail`, at a character border.
+    fn fitting(&self, cfg: &LayoutCfg, env: &mut dyn EditEnv, i: usize, from: usize, avail: i32) -> usize {
         let font = cfg.font;
-        let s = self.str(&self.fragments[i]);
+        let s = &self.str(&self.fragments[i])[from..];
         let mut measure = |t: &str| env.string_width(font, t);
-        // The widths of longer prefixes do not shrink: the largest that fits, by
-        // halves (a long word is measured a few times, not once per character).
-        let ends: Vec<usize> = s.char_indices().map(|(b, c)| b + c.len_utf8()).collect();
-        let (mut lo, mut hi) = (0, ends.len());
-        while lo < hi {
-            let mid = (lo + hi).div_ceil(2);
-            if Block::string_width(cfg, &mut measure, &s[..ends[mid - 1]]) <= avail {
+        // The ends of the characters, as far as the search reached.
+        let mut ends: Vec<usize> = Vec::new();
+        let mut chars = s.char_indices().map(|(b, c)| b + c.len_utf8());
+        let mut fits = |count: usize, ends: &mut Vec<usize>| -> Option<bool> {
+            while ends.len() < count {
+                ends.push(chars.next()?);
+            }
+            Some(Block::string_width(cfg, &mut measure, &s[..ends[count - 1]]) <= avail)
+        };
+        // A longer prefix is no narrower. Doubling until one does not fit (or the
+        // word ends), then halving between: a line costs about what it holds, not
+        // the whole word. `lo` characters fit, `hi` do not.
+        let (mut lo, mut hi) = (0, 1);
+        loop {
+            match fits(hi, &mut ends) {
+                Some(true) => (lo, hi) = (hi, hi * 2),
+                Some(false) => break,
+                None => {
+                    // Fewer than `hi` characters, all of them in `ends` now.
+                    let n = ends.len();
+                    if n == lo || fits(n, &mut ends) == Some(true) {
+                        return ends.last().copied().unwrap_or(0);
+                    }
+                    hi = n;
+                    break;
+                }
+            }
+        }
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2;
+            if fits(mid, &mut ends) == Some(true) {
                 lo = mid;
             } else {
-                hi = mid - 1;
+                hi = mid;
             }
         }
         if lo == 0 { 0 } else { ends[lo - 1] }
     }
 
-    /// Cuts word fragment `i` after `at` bytes; the rest goes in pieces of a few
-    /// lines' worth of characters at most, so that each line after measures what
-    /// it may take and not the whole rest of a long word. Every piece but the last
-    /// is `joined` to the next. Returns how many fragments were added.
-    fn split_fragment(&mut self, i: usize, at: usize) -> usize {
+    /// Cuts word fragment `i` after `at` bytes, and the rest of it into pieces of
+    /// the characters that fit in `avail` (a line after this one), all at once:
+    /// each line after then starts with a piece that fits, and the word costs
+    /// about n log k for k characters a line. Every piece but the last is
+    /// `joined` to the next. Returns how many fragments were added.
+    fn split_fragment(&mut self, cfg: &LayoutCfg, env: &mut dyn EditEnv, i: usize, at: usize, avail: i32) -> usize {
         let (ofs, len, joined) = (self.fragments[i].ofs, self.fragments[i].len, self.fragments[i].joined);
-        let chunk = 2 * self.text[ofs..ofs + at].chars().count() + 8;
-        let end = ofs + len;
         let mut pieces = Vec::new();
-        let mut start = ofs + at;
-        while start < end {
-            let stop = self.text[start..end].char_indices().nth(chunk).map_or(end, |(b, _)| start + b);
-            let mut p = self.new_fragment(start, stop - start);
+        let mut from = at;
+        while from < len {
+            let mut k = self.fitting(cfg, env, i, from, avail);
+            if k == 0 {
+                k = next_boundary(&self.text[ofs + from..ofs + len], 0);
+            }
+            let mut p = self.new_fragment(ofs + from, k);
             p.joined = true;
             pieces.push(p);
-            start = stop;
+            from += k;
         }
         if let Some(p) = pieces.last_mut() {
             p.joined = joined;
