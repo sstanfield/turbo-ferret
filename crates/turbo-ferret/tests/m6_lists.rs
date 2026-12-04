@@ -463,6 +463,18 @@ fn popup_alignment_keeps_the_popup_in_the_root() {
     assert_eq!(at(&mut ui, Rect::ZERO, a), Rect::new(700, 100, 100, 50));
     let a = PopupAlignment::at_with_offset(Point::new(50, 580), Point::new(0, 10));
     assert_eq!(at(&mut ui, Rect::ZERO, a), Rect::new(50, 530, 100, 50));
+    // Deviation 72: at a point with room neither below nor above, the popup goes
+    // against the edge of the side asked for (it went to `y - h`, above the root,
+    // its top cut off).
+    ui.set_layout_params(popup, Some(LayoutParams::fixed(100, 400)));
+    let a = PopupAlignment::at(Point::new(50, 300), Align::Bottom);
+    assert_eq!(at(&mut ui, Rect::ZERO, a), Rect::new(50, 200, 100, 400));
+    let a = PopupAlignment::at(Point::new(50, 300), Align::Top);
+    assert_eq!(at(&mut ui, Rect::ZERO, a), Rect::new(50, 0, 100, 400));
+    // Taller than the root: from its top.
+    ui.set_layout_params(popup, Some(LayoutParams::fixed(100, 900)));
+    let a = PopupAlignment::at(Point::new(50, 300), Align::Bottom);
+    assert_eq!(at(&mut ui, Rect::ZERO, a), Rect::new(50, 0, 100, 600));
 }
 
 #[test]
@@ -596,6 +608,113 @@ fn message_window_answers_through_its_target() {
     settle(&mut ui);
     assert!(!ui.exists(win));
     assert!(ui.show_message(b, tbid!("info"), "Info", "Text", &MessageSettings::default()).is_none());
+}
+
+/// Deviations 75 and 76: a menu from `show_menu` has the keys (TB's never did: hosts
+/// forwarded them); a disabled item is skipped and cannot be chosen; an item's
+/// shortcut is shown in its row.
+#[test]
+fn menu_takes_the_keys_and_skips_disabled_items() {
+    let mut ui = ui();
+    let (rec, log) = recorder(&mut ui);
+    let b = ui.add(rec, Button::new("b"));
+    ui.set_rect(b, Rect::new(10, 10, 80, 20));
+    let src = StringItemSource::shared();
+    src.borrow_mut().add(StringItem::with_id("Copy", tbid!("copy")).shortcut("Ctrl+C").disabled(true));
+    src.borrow_mut().add(StringItem::with_id("Paste", tbid!("paste")).shortcut("Ctrl+V"));
+    let source: SourceRef = src.clone();
+    let menu = ui.show_menu(b, tbid!("ctx"), source, &PopupAlignment::default(), -1).unwrap();
+    assert_eq!(ui.focused(), Some(menu));
+    let list = ui.get::<MenuWindow>(menu).unwrap().list().unwrap();
+    let copy = item(&ui, list, 0);
+    assert!(ui.node(copy).unwrap().is_disabled());
+    let texts = |ui: &Ui, w: WidgetId| -> Vec<String> {
+        let layout = ui.children(w)[0];
+        ui.children(layout).iter().filter_map(|&c| ui.text(c).map(String::from)).collect()
+    };
+    assert_eq!(texts(&ui, item(&ui, list, 1)), ["Paste", "Ctrl+V"]);
+    // Enter on the disabled item (selected by hand) does nothing.
+    ui.with_widget::<SelectList, _>(list, |l, cx| l.set_value_quiet(cx, 0));
+    log.borrow_mut().clear();
+    ui.key(None, SpecialKey::Enter, Modifiers::NONE, true);
+    assert!(log.borrow().is_empty() && !ui.is_dying(menu));
+    // Down, Enter: Paste, through the target.
+    ui.key(None, SpecialKey::Down, Modifiers::NONE, true);
+    ui.key(None, SpecialKey::Enter, Modifiers::NONE, true);
+    assert!(log.borrow().contains(&(EventKind::Click, tbid!("ctx"), tbid!("paste"), Some(1))), "{:?}", log.borrow());
+    assert!(ui.is_dying(menu));
+    settle(&mut ui);
+    // Escape closes one.
+    let source: SourceRef = src.clone();
+    let menu = ui.show_menu(b, tbid!("ctx"), source, &PopupAlignment::default(), -1).unwrap();
+    ui.key(None, SpecialKey::Esc, Modifiers::NONE, true);
+    assert!(ui.is_dying(menu) || !ui.exists(menu));
+}
+
+/// Deviation 73: a message window is as wide as its widest line (TB wrapped every
+/// line at the text field's default width), up to 9/10 of the root, and fitted
+/// again on demand; its buttons can be its own.
+#[test]
+fn message_window_fits_its_text_and_has_its_own_buttons() {
+    let mut ui = ui();
+    let (rec, log) = recorder(&mut ui);
+    let b = ui.add(rec, Button::new("b"));
+    let line = "A line long enough to have wrapped at the text field's old default width";
+    let win = ui.show_message(b, tbid!("m"), "T", line, &MessageSettings::default()).unwrap();
+    let text = ui.get::<MessageWindow>(win).unwrap().text_field().unwrap();
+    let one_line = ui.font_height(ui.default_font());
+    assert!(ui.rect(text).w >= ui.text_width(ui.default_font(), line), "{:?}", ui.rect(text));
+    assert!(ui.get::<EditField>(text).unwrap().style_edit().content_height() <= one_line + 2, "one line");
+    // A narrower root: refitted, inside it, the text wrapped.
+    ui.set_viewport(Size::new(300, 600));
+    ui.fit_message(win);
+    let r = ui.rect(win);
+    assert!(r.x >= 0 && r.w <= 270, "{r:?}");
+    assert!(ui.get::<EditField>(text).unwrap().style_edit().content_height() > one_line + 2, "wrapped");
+    ui.set_viewport(Size::new(800, 600));
+    ui.remove(win);
+    settle(&mut ui);
+
+    let buttons =
+        [MessageButton { id: tbid!("close"), label: "Close" }, MessageButton { id: tbid!("copy"), label: "Copy" }];
+    let win = ui.show_message_with(b, tbid!("about"), "About", "x", &MessageSettings::default(), &buttons).unwrap();
+    let (close, copy) = (ui.find(win, tbid!("close")).unwrap(), ui.find(win, tbid!("copy")).unwrap());
+    assert_eq!((ui.text(close), ui.text(copy)), (Some("Close"), Some("Copy")));
+    assert_eq!(ui.focused(), Some(close));
+    assert!(ui.find(win, tbid!("TBMessageWindow.ok")).is_none());
+    log.borrow_mut().clear();
+    ui.set_rect(copy, Rect::new(0, 0, 40, 20));
+    let mut ev = Event::new(EventKind::Click, copy);
+    ev.touch = true;
+    ui.invoke_event(ev);
+    assert_eq!(*log.borrow(), [(EventKind::Click, tbid!("about"), tbid!("copy"), None)]);
+}
+
+/// Deviation 74: the keys that scroll scroll a message too tall for its window
+/// (the focus is on a button: nothing scrolled it).
+#[test]
+fn message_window_text_scrolls_by_keys() {
+    let mut ui = ui();
+    let (rec, _log) = recorder(&mut ui);
+    let b = ui.add(rec, Button::new("b"));
+    let message: String = (0..200).map(|i| format!("line {i}\n")).collect();
+    let win = ui.show_message(b, tbid!("m"), "T", &message, &MessageSettings::default()).unwrap();
+    ui.update();
+    assert!(ui.rect(win).h <= 600);
+    let text = ui.get::<MessageWindow>(win).unwrap().text_field().unwrap();
+    let pos = |ui: &Ui| ui.get::<EditField>(text).unwrap().style_edit().scroll().y;
+    assert_eq!(pos(&ui), 0);
+    ui.key(None, SpecialKey::Down, Modifiers::NONE, true);
+    let line = pos(&ui);
+    assert!(line > 0, "Down scrolls a line");
+    ui.key(None, SpecialKey::PageDown, Modifiers::NONE, true);
+    assert!(pos(&ui) > line * 5, "Page Down a page");
+    ui.key(None, SpecialKey::End, Modifiers::NONE, true);
+    let end = pos(&ui);
+    assert_eq!(end, ui.get::<EditField>(text).unwrap().overflow_y(), "End: the last line");
+    ui.key(None, SpecialKey::Home, Modifiers::NONE, true);
+    assert_eq!(pos(&ui), 0);
+    assert!(ui.exists(win) && !ui.is_dying(win), "no key answered it");
 }
 
 #[test]

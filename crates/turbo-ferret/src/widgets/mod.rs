@@ -22,7 +22,7 @@ pub use edit_field::{EditField, EditFieldScrollRoot, EditType};
 pub use image_widget::ImageWidget;
 pub use inline_select::InlineSelect;
 pub use layout::Layout;
-pub use message_window::{MessageButtons, MessageSettings, MessageWindow};
+pub use message_window::{MessageButton, MessageButtons, MessageSettings, MessageWindow};
 pub use misc::{CheckBox, Dimmer, Mover, ProgressSpinner, RadioButton, Resizer, Separator, SkinImage};
 pub use popup::{MenuWindow, PopupAlignment, PopupWindow};
 pub use scroll::{ScrollBar, Slider};

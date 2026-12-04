@@ -67,6 +67,35 @@ fn select_list_golden() {
     assert_golden("select_list", &r);
 }
 
+/// Deviations 75 and 76: a context menu whose items show their keys at the right,
+/// one dimmed (disabled), the second chosen with the keyboard (the menu has the
+/// focus).
+#[test]
+fn menu_with_shortcuts_golden() {
+    let size = Size::new(300, 160);
+    let mut ui = ui(size);
+    let root = ui.root();
+    let src = StringItemSource::shared();
+    {
+        let mut s = src.borrow_mut();
+        s.add(StringItem::with_id("Copy", tbid!("copy")).shortcut("Ctrl+C").disabled(true));
+        s.add(StringItem::with_id("Paste", tbid!("paste")).shortcut("Ctrl+V"));
+        s.add(StringItem::new("-"));
+        s.add(StringItem::with_id("Select All", tbid!("all")).shortcut("Ctrl+A"));
+        s.add(StringItem::with_id("No key", tbid!("none")));
+    }
+    let source: SourceRef = src.clone();
+    let at = PopupAlignment::at(Point::new(20, 10), Align::Bottom);
+    let menu = ui.block_animations(|ui| ui.show_menu(root, tbid!("ctx"), source, &at, -1)).unwrap();
+    assert_eq!(ui.focused(), Some(menu));
+    // Down skips the disabled Copy.
+    ui.key(None, SpecialKey::Down, Modifiers::NONE, true);
+    ui.update();
+    let list = ui.get::<MenuWindow>(menu).unwrap().list().unwrap();
+    assert_eq!(ui.get::<SelectList>(list).unwrap().selected(), 1);
+    assert_golden("menu_shortcuts", &render(&mut ui, size));
+}
+
 #[test]
 fn dropdown_menu_golden() {
     let size = Size::new(300, 320);

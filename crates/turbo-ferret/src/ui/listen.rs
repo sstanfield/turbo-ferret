@@ -61,6 +61,12 @@ impl Ui {
 
     /// Add a listener for one widget (events targeting it, children added or removed,
     /// its focus changes and dying).
+    ///
+    /// Only events whose original target is the widget: not events bubbling through
+    /// it from its children. A menu or message window answers with a `Click` from
+    /// the window itself, sent on to its target by bubbling: a listener on the target
+    /// does not hear it. Use [`add_listener`](Ui::add_listener) (global listeners
+    /// hear every event first) or the target's own `on_event`.
     pub fn add_widget_listener(&mut self, widget: WidgetId, l: Box<dyn UiListener>) -> Option<ListenerId> {
         if !self.tree.is_live(widget) {
             return None;
@@ -75,7 +81,9 @@ impl Ui {
         Some(id)
     }
 
-    /// Per-widget event handler closure. Return true to swallow the event.
+    /// Per-widget event handler closure (events targeting the widget only, see
+    /// [`add_widget_listener`](Ui::add_widget_listener)). Return true to swallow the
+    /// event.
     pub fn on_event(
         &mut self,
         widget: WidgetId,

@@ -105,6 +105,11 @@ target). Return `true` to stop.
 - List and menu `Click`s carry the item index in `ev.value`, its id in `ev.ref_id`.
 - A global listener is taken out while it is called: it does not hear events
   caused inside its own callback.
+- A widget listener (`add_widget_listener`, `ui.on_event`) hears only events
+  whose original target is its widget, never ones bubbling through it: the
+  answer of a menu or message window (a `Click` from the window, bubbled to its
+  target) reaches a global listener or the target's `on_event`, not a listener on
+  the target.
 
 ### Layout
 `invalidate_layout(id)` clears measure caches up the parents (stopping at a

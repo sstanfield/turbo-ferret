@@ -6,9 +6,9 @@ use alloc::boxed::Box;
 
 use crate::arena::WidgetId;
 use crate::event::{Event, EventKind, SpecialKey};
-use crate::geom::Rect;
+use crate::geom::{Point, Rect};
 use crate::id::TbId;
-use crate::layout::size::Gravity;
+use crate::layout::size::{Gravity, LayoutParams, SizeConstraints};
 use crate::layout::stack::{LayoutDistribution, LayoutDistributionPosition, LayoutSize};
 use crate::ui::{Ctx, ListenerId, NodeRef, Ui};
 use crate::widget::{Axis, DieAction, Widget, Z};
@@ -24,6 +24,28 @@ pub enum MessageButtons {
     Ok,
     OkCancel,
     YesNo,
+}
+
+impl MessageButtons {
+    /// The ids of the buttons, in order; their labels are the language strings of
+    /// the same names.
+    pub fn ids(self) -> &'static [TbId] {
+        match self {
+            MessageButtons::Ok => &[crate::tbid!("TBMessageWindow.ok")],
+            MessageButtons::OkCancel => &[crate::tbid!("TBMessageWindow.ok"), crate::tbid!("TBMessageWindow.cancel")],
+            MessageButtons::YesNo => &[crate::tbid!("TBMessageWindow.yes"), crate::tbid!("TBMessageWindow.no")],
+        }
+    }
+}
+
+/// A button of a message window with its own id and label, for
+/// [`Ui::show_message_with`]: the window answers with `id` as the click's
+/// `ref_id`. (Not in TB, whose buttons are fixed sets labelled from the language
+/// strings every window shares; deviation 73.)
+#[derive(Copy, Clone, Debug)]
+pub struct MessageButton<'a> {
+    pub id: TbId,
+    pub label: &'a str,
 }
 
 /// TB: TBMessageWindowSettings
@@ -48,21 +70,51 @@ impl MessageSettings {
 /// the window's id through the target widget, with the button's id as `ref_id`
 /// ("TBMessageWindow.ok", ".cancel", ".yes", ".no", or "TBWindow.close"), and closes
 /// the window. It also closes when its target goes away. Show one with
-/// [`Ui::show_message`]. TB: TBMessageWindow
+/// [`Ui::show_message`]. The keys that scroll (arrows, Page Up and Down, Home,
+/// End) scroll its text when it is taller than the window. TB: TBMessageWindow
 pub struct MessageWindow {
     window: Window,
     target: WidgetId,
     dimmer: Option<WidgetId>,
     watcher: Option<ListenerId>,
+    /// The field that shows the message.
+    text: Option<WidgetId>,
 }
 
 impl MessageWindow {
     pub fn new(target: WidgetId) -> MessageWindow {
-        MessageWindow { window: Window::default(), target, dimmer: None, watcher: None }
+        MessageWindow { window: Window::default(), target, dimmer: None, watcher: None, text: None }
     }
 
     pub fn target(&self) -> WidgetId {
         self.target
+    }
+
+    /// The edit field that shows the message (read only).
+    pub fn text_field(&self) -> Option<WidgetId> {
+        self.text
+    }
+
+    /// Scrolls the text for a scrolling key; true if `key` is one. (Not in TB:
+    /// deviation 74.)
+    fn scroll_key(&self, cx: &mut Ctx, key: SpecialKey) -> bool {
+        let text = match self.text {
+            Some(t) => t,
+            None => return false,
+        };
+        let line = cx.font_height(cx.default_font()).max(1);
+        let page = (cx.rect(text).h - line).max(line);
+        let dy = match key {
+            SpecialKey::Up => -line,
+            SpecialKey::Down => line,
+            SpecialKey::PageUp => -page,
+            SpecialKey::PageDown => page,
+            SpecialKey::Home => i32::MIN / 2,
+            SpecialKey::End => i32::MAX / 2,
+            _ => return false,
+        };
+        cx.scroll_by(text, Point::new(0, dy));
+        true
     }
 
     /// Send the click for button `ref_id` through the target, then close.
@@ -128,6 +180,9 @@ impl Widget for MessageWindow {
             self.answer(cx, crate::tbid!("TBWindow.close"));
             return true;
         }
+        if ev.kind == EventKind::KeyDown && self.scroll_key(cx, ev.special) {
+            return true;
+        }
         self.window.on_event(cx, ev)
     }
 
@@ -153,6 +208,29 @@ impl Ui {
         title: &str,
         message: &str,
         settings: &MessageSettings,
+    ) -> Option<WidgetId> {
+        let labels: alloc::vec::Vec<alloc::string::String> =
+            settings.buttons.ids().iter().map(|&b| self.lang().get(b).into_owned()).collect();
+        let buttons: alloc::vec::Vec<MessageButton<'_>> = settings
+            .buttons
+            .ids()
+            .iter()
+            .zip(&labels)
+            .map(|(&id, label)| MessageButton { id, label: label.as_str() })
+            .collect();
+        self.show_message_with(target, id, title, message, settings, &buttons)
+    }
+
+    /// [`show_message`](Ui::show_message) with buttons of its own: their ids and
+    /// labels, in order (`settings.buttons` is not used). The first has the focus.
+    pub fn show_message_with(
+        &mut self,
+        target: WidgetId,
+        id: TbId,
+        title: &str,
+        message: &str,
+        settings: &MessageSettings,
+        buttons: &[MessageButton<'_>],
     ) -> Option<WidgetId> {
         if !self.exists(target) {
             return None;
@@ -184,23 +262,20 @@ impl Ui {
         });
         self.set_skin(text, TbId::NONE);
         self.set_gravity(text, Gravity::ALL);
-        let mut buttons = Layout::default();
-        buttons.distribution_position = LayoutDistributionPosition::RightBottom;
-        let buttons = self.add(col, buttons);
-        self.set_gravity(buttons, Gravity::ALL);
+        let mut row_of_buttons = Layout::default();
+        row_of_buttons.distribution_position = LayoutDistributionPosition::RightBottom;
+        let row_of_buttons = self.add(col, row_of_buttons);
+        self.set_gravity(row_of_buttons, Gravity::ALL);
         self.set_text(win, title);
 
-        let ids: &[TbId] = match settings.buttons {
-            MessageButtons::Ok => &[crate::tbid!("TBMessageWindow.ok")],
-            MessageButtons::OkCancel => &[crate::tbid!("TBMessageWindow.ok"), crate::tbid!("TBMessageWindow.cancel")],
-            MessageButtons::YesNo => &[crate::tbid!("TBMessageWindow.yes"), crate::tbid!("TBMessageWindow.no")],
-        };
         let mut first = None;
-        for &bid in ids {
-            let label = self.lang().get(bid).into_owned();
-            let b = self.add(buttons, Button::new(&label));
-            self.set_id(b, bid);
-            first.get_or_insert(b);
+        for b in buttons {
+            let w = self.add(row_of_buttons, Button::new(b.label));
+            self.set_id(w, b.id);
+            first.get_or_insert(w);
+        }
+        if let Some(w) = self.get_mut::<MessageWindow>(win) {
+            w.text = Some(text);
         }
 
         if settings.dimmer {
@@ -209,18 +284,56 @@ impl Ui {
                 w.dimmer = Some(dimmer);
             }
         }
-        // Size to the content (the text field's default size), then grow by what
-        // the text overflows at that width, to show all of it.
-        self.resize_to_fit_content(win, ResizeFit::Preferred);
-        let mut r = self.rect(win);
-        r.h += self.get::<EditField>(text).map_or(0, |e| e.overflow_y());
-        let bounds = Rect::from_size(self.rect(root).size());
-        let r = r.center_in(&bounds).move_in(&bounds).clip(&bounds);
-        self.set_rect(win, r);
+        self.fit_message_in(win, self.rect(root).size());
         self.attach(root, win, Z::Top);
         if let Some(b) = first {
             self.set_focus(b);
         }
         Some(win)
+    }
+
+    /// Sizes and centers message window `win` in its root again: after the root
+    /// was resized, say. See [`show_message`](Ui::show_message).
+    pub fn fit_message(&mut self, win: WidgetId) {
+        let root = self.parent_root(win);
+        let size = self.rect(root).size();
+        self.fit_message_in(win, size);
+    }
+
+    /// The message as wide as its widest line (and the title), up to 9/10 of the
+    /// root with the window's frame; as tall as the text then is, up to the root
+    /// (the text scrolls). TB sized the window from the text field's default width,
+    /// so every line longer than about 180 pixels wrapped (deviation 73).
+    fn fit_message_in(&mut self, win: WidgetId, root: crate::geom::Size) {
+        let text = match self.get::<MessageWindow>(win).and_then(|w| w.text) {
+            Some(t) => t,
+            None => return,
+        };
+        let font = self.default_font();
+        let title = self.text(win).map_or(0, |t| self.text_width(font, t));
+        // A character's width to spare: the caret, and rounding.
+        let spare = self.text_width(font, "M");
+        let lines = self.with_widget::<EditField, _>(text, |e, cx| e.unwrapped_width(cx)).unwrap_or(0);
+        let want = lines.max(title) + spare;
+        let cap = root.w * 9 / 10;
+        let fit = |ui: &mut Ui, w: i32| {
+            let lp = LayoutParams { pref_w: Some(w), min_w: Some(w), ..Default::default() };
+            ui.set_layout_params(text, Some(lp));
+            ui.resize_to_fit_content(win, ResizeFit::Preferred);
+        };
+        fit(self, want);
+        // The window's frame around the text, from preferred sizes (the text's rect
+        // is laid out later, and the window is already kept to the root).
+        let pref = |ui: &mut Ui, id: WidgetId| ui.preferred_size(id, SizeConstraints::NONE).pref.w;
+        let frame = pref(self, win) - pref(self, text);
+        if want + frame > cap {
+            fit(self, (cap - frame).max(1));
+        }
+        // Grow by what the text overflows at that width, to show all of it.
+        let mut r = self.rect(win);
+        r.h += self.get::<EditField>(text).map_or(0, |e| e.overflow_y());
+        let bounds = Rect::from_size(root);
+        let r = r.center_in(&bounds).move_in(&bounds).clip(&bounds);
+        self.set_rect(win, r);
     }
 }

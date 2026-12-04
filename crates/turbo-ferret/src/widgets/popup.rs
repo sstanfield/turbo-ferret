@@ -15,7 +15,7 @@ use crate::widget::{Align, DieAction, Widget, Z};
 
 use super::scroll_container::ScrollContainer;
 use super::select::SelectList;
-use super::select_item::SourceRef;
+use super::select_item::{SelectItemWidget, SourceRef};
 use super::window::{Window, WindowSettings, forward_to_window};
 
 /// Where a popup wants to be, relative to a target widget or a point.
@@ -92,8 +92,27 @@ impl PopupAlignment {
             }
         }
         match self.align {
-            Align::Bottom => y = if y + avoid_h + h > rs.h { y - h } else { y + avoid_h },
-            Align::Top => y = if y - h < 0 { y + avoid_h } else { y - h },
+            // The side asked for, else the other; with room on neither, against the
+            // edge of the side asked for (deviation 72: TB went to the other side
+            // regardless, out of the root).
+            Align::Bottom => {
+                y = if y + avoid_h + h <= rs.h {
+                    y + avoid_h
+                } else if y - h >= 0 {
+                    y - h
+                } else {
+                    rs.h - h
+                }
+            }
+            Align::Top => {
+                y = if y - h >= 0 {
+                    y - h
+                } else if y + avoid_h + h <= rs.h {
+                    y + avoid_h
+                } else {
+                    0
+                }
+            }
             Align::Right => {
                 x = if x + avoid_w + w > rs.w { x - w } else { x + avoid_w };
                 y = y.min(rs.h - h);
@@ -103,6 +122,8 @@ impl PopupAlignment {
                 y = y.min(rs.h - h);
             }
         }
+        // In the root vertically (deviation 72).
+        y = y.clamp(0, (rs.h - h).max(0));
         Rect::new(x, y, w, h)
     }
 }
@@ -289,6 +310,36 @@ impl Widget for MenuWindow {
 
     /// TB: TBMenuWindow::OnEvent
     fn on_event(&mut self, cx: &mut Ctx, ev: &Event) -> bool {
+        // Keys to the menu itself (it has the focus) drive its list (deviation 76).
+        let me = cx.this();
+        if ev.kind == EventKind::KeyDown && ev.target == me {
+            if let Some(list) = self.list {
+                if ev.special == SpecialKey::Enter {
+                    let index = cx.get::<SelectList>(list).map_or(-1, |l| l.selected());
+                    let item = cx.get::<SelectList>(list).and_then(|l| l.item_widget(cx, index));
+                    let item = match item.filter(|&i| cx.node(i).is_some_and(|n| !n.is_disabled())) {
+                        Some(i) => i,
+                        None => return true,
+                    };
+                    if cx.get::<SelectItemWidget>(item).is_some_and(|w| w.opens_sub_menu()) {
+                        cx.send(item, EventKind::Click);
+                        return true;
+                    }
+                    // Answer as a click in the list does (sent from here: a click
+                    // bubbling back to this menu would find it busy in this hook).
+                    let mut click = Event::new(EventKind::Click, me);
+                    click.ref_id = cx.node(item).map_or(TbId::NONE, |n| n.id());
+                    click.value = Some(crate::value::Value::Int(index));
+                    cx.emit(click);
+                    cx.close_window(me);
+                    return true;
+                }
+                let moved = cx.with_widget::<SelectList, _>(list, |l, cx| l.change_value(cx, ev.special));
+                if moved == Some(true) {
+                    return true;
+                }
+            }
+        }
         if ev.kind == EventKind::Click && Some(ev.target) == self.list {
             // Pass the click on through the target, then close.
             let me = cx.this();
@@ -383,7 +434,8 @@ impl Ui {
 
     /// Show a menu with the items of `source` next to `target`. Choosing an item sends
     /// a `Click` with `id` through `target` (`ref_id` is the item's id, `value` its
-    /// index). TB: new TBMenuWindow(target, id) + Show
+    /// index). The menu takes the focus and with it the keys (see above).
+    /// TB: new TBMenuWindow(target, id) + Show
     pub fn show_menu(
         &mut self,
         target: WidgetId,
@@ -397,6 +449,12 @@ impl Ui {
         }
         let menu = self.create_menu(target, id);
         if self.show_menu_window(menu, source, alignment, initial_value) {
+            // The menu has the keys: the arrows, Home and End move in it, Enter
+            // chooses, Escape closes it. (TB's list was never focused, so its keys
+            // never came and hosts forwarded them; deviation 76. A dropdown opens
+            // its menu with `show_menu_window` and keeps the focus: it forwards.)
+            self.set_focusable(menu, true);
+            self.set_focus(menu);
             Some(menu)
         } else {
             self.remove(menu);

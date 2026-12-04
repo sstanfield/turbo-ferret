@@ -144,6 +144,18 @@ pub trait SelectItemSource {
         None
     }
 
+    /// The item is shown dimmed and cannot be chosen (not hovered, skipped by the
+    /// arrow keys, a click does nothing). Not in TB (deviation 75).
+    fn item_disabled(&self, index: usize) -> bool {
+        false
+    }
+
+    /// A key that does what the item does (`Ctrl+C`), shown dimmed at the right of
+    /// a menu item; empty for none. Not in TB (deviation 75).
+    fn item_shortcut(&self, index: usize) -> &str {
+        ""
+    }
+
     /// Whether an item matches a filter text. By default: its string contains the
     /// filter, ignoring ASCII case. TB: Filter
     fn filter(&self, index: usize, filter: &str) -> bool {
@@ -162,13 +174,22 @@ pub trait SelectItemSource {
     /// The source is borrowed while this runs, so the widgets created here must not
     /// change it from their `on_create`. TB: CreateItemWidget
     fn create_item_widget(&self, ui: &mut Ui, index: usize, viewer: WidgetId) -> Option<WidgetId> {
-        let w = create_default_item_widget(
-            ui,
-            self.item_string(index),
-            self.item_image(index),
-            self.item_sub_source(index),
-        );
+        let shortcut = self.item_shortcut(index);
+        let w = if shortcut.is_empty() || self.item_string(index).starts_with('-') {
+            create_default_item_widget(ui, self.item_string(index), self.item_image(index), self.item_sub_source(index))
+        } else {
+            ui.create(SelectItemWidget {
+                text: String::from(self.item_string(index)),
+                image: self.item_image(index),
+                sub_source: self.item_sub_source(index),
+                shortcut: String::from(shortcut),
+                ..Default::default()
+            })
+        };
         ui.set_id(w, self.item_id(index));
+        if self.item_disabled(index) {
+            ui.set_disabled(w, true);
+        }
         Some(w)
     }
 
@@ -197,6 +218,10 @@ pub struct StringItem {
     pub sub_source: Option<WeakSourceRef>,
     /// Free to use for anything.
     pub tag: Value,
+    /// Shown dimmed, cannot be chosen (see [`SelectItemSource::item_disabled`]).
+    pub disabled: bool,
+    /// A key shown at the right (see [`SelectItemSource::item_shortcut`]).
+    pub shortcut: String,
 }
 
 impl StringItem {
@@ -214,6 +239,16 @@ impl StringItem {
 
     pub fn image(mut self, image: TbId) -> StringItem {
         self.image = image;
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> StringItem {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn shortcut(mut self, shortcut: &str) -> StringItem {
+        self.shortcut = String::from(shortcut);
         self
     }
 }
@@ -316,6 +351,12 @@ impl SelectItemSource for StringItemSource {
     fn item_sub_source(&self, index: usize) -> Option<SourceRef> {
         self.items.get(index)?.sub_source.as_ref()?.upgrade()
     }
+    fn item_disabled(&self, index: usize) -> bool {
+        self.items.get(index).is_some_and(|i| i.disabled)
+    }
+    fn item_shortcut(&self, index: usize) -> &str {
+        self.items.get(index).map_or("", |i| &i.shortcut)
+    }
     fn sort(&self) -> Sort {
         self.sort
     }
@@ -342,21 +383,27 @@ pub fn create_default_item_widget(ui: &mut Ui, text: &str, image: TbId, sub_sour
     w
 }
 
-/// An item with an image, a text and an arrow if it opens a sub menu (which it also
-/// handles). TB: TBSimpleLayoutItemWidget, a TBLayout subclass. Here it is a widget
-/// with a layout inside that takes no input, so the item itself is hovered and
-/// clicked.
+/// An item with an image, a text, its shortcut (dimmed, at the right) and an arrow
+/// if it opens a sub menu (which it also handles). TB: TBSimpleLayoutItemWidget, a
+/// TBLayout subclass. Here it is a widget with a layout inside that takes no input,
+/// so the item itself is hovered and clicked.
 #[derive(Default)]
 pub struct SelectItemWidget {
     text: String,
     image: TbId,
     sub_source: Option<SourceRef>,
+    shortcut: String,
     layout: Option<WidgetId>,
     /// The sub menu window, while it is open.
     menu: Option<WidgetId>,
 }
 
 impl SelectItemWidget {
+    /// The item opens a sub menu when clicked.
+    pub fn opens_sub_menu(&self) -> bool {
+        self.sub_source.is_some()
+    }
+
     /// TB: TBSimpleLayoutItemWidget::OpenSubMenu
     fn open_sub_menu(&mut self, cx: &mut Ctx) {
         if self.menu.is_some_and(|m| cx.exists(m)) {
@@ -401,6 +448,16 @@ impl Widget for SelectItemWidget {
             cx.set_skin(img, self.image);
         }
         cx.add(layout, TextField { text: self.text.clone(), align: TextAlign::Left, squeezable: false });
+        if !self.shortcut.is_empty() {
+            // Two characters' height of space at least between the text and its key.
+            let gap = 2 * cx.font_height(cx.default_font());
+            if let Some(l) = cx.get_mut::<Layout>(layout) {
+                l.spacing = Some(gap);
+            }
+            let key =
+                cx.add(layout, TextField { text: self.shortcut.clone(), align: TextAlign::Right, squeezable: false });
+            cx.set_opacity(key, 0.6);
+        }
         if self.sub_source.is_some() {
             let arrow = cx.add(layout, SkinImage);
             cx.set_skin(arrow, crate::tbid!("arrow.right"));

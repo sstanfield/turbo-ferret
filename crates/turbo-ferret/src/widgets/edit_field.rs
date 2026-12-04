@@ -572,6 +572,20 @@ impl EditField {
         self.edit.overflow_y()
     }
 
+    /// The width of the text's widest line laid out without wrapping: what the
+    /// field needs to show every line whole. (Not in TB.)
+    pub fn unwrapped_width(&mut self, cx: &mut Ctx) -> i32 {
+        let wrapping = self.edit.is_wrapping();
+        if wrapping {
+            self.with_edit(cx, |e, env| e.set_wrapping(env, false));
+        }
+        let w = self.edit.content_width();
+        if wrapping {
+            self.with_edit(cx, |e, env| e.set_wrapping(env, true));
+        }
+        w
+    }
+
     pub fn can_undo(&self) -> bool {
         self.edit.can_undo()
     }
